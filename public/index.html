@@ -293,6 +293,70 @@
       </aside>
     </section>
 
+    <section class="dev-blueprint" aria-label="Developer code and future of web development blueprint">
+      <div class="blueprint-header">
+        <span class="blueprint-eyebrow">Developer Code &amp; Future of Web Development</span>
+        <h2>What You Actually Write With This Pattern</h2>
+        <p class="blueprint-intro">
+          Multi-tab and multi-peer agent workbenches default to routing every task mutation through a central server database
+          WebSocket. Moving task logs into a commutative CRDT over <code>RTCDataChannel</code>, persisted locally in
+          <code>IndexedDB</code> and coordinated with <code>navigator.locks</code>, keeps Cloudflare Durable Objects strictly
+          for ephemeral WebRTC SDP/ICE handshakes.
+        </p>
+      </div>
+      <div class="blueprint-compare">
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-today">Today's pattern (the friction)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code>// Central server WebSocket persists and fans out every task mutation
+const ws = new WebSocket("wss://api.example.com/rooms/demo/tasks");
+function enqueueTask(title, role) {
+  // Every peer write traverses the central server database even on the same device
+  ws.send(JSON.stringify({ type: "task:create", title, role }));
+}
+ws.onmessage = (event) =&gt; {
+  renderTasks(JSON.parse(event.data).tasks); // Server owns ordering and durability
+};</code></pre>
+        </div>
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-future">With this pattern (what you author)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code>// public/app.js &amp; public/lib/crdt-log.js — P2P RTCDataChannel + IndexedDB + Web Locks
+localState = appendOperation(localState, { peerId: localPeerId, kind: "add", title, role });
+await persistLocalState(); // Writes swarm_crdt_db in IndexedDB
+dataChannel.send(JSON.stringify({
+  kind: "crdt:sync", state: localState, digest: computeLogDigest(localState)
+}));
+// Single-leader election across tabs/iframes via Web Locks API:
+navigator.locks.request(lockName(), { ifAvailable: true }, async (lock) =&gt; {
+  if (!lock) return; // Contended: another peer holds the coordinator lock
+});</code></pre>
+        </div>
+      </div>
+      <details class="blueprint-details" open>
+        <summary>Core Plumbing Required Today (Browser + Edge / Protocol Contract)</summary>
+        <pre class="code-view blueprint-code" tabindex="0"><code>// src/worker.ts (SwarmSignaling DO) &amp; public/lib/signaling-guard.js
+// Worker validates every /api/room/:id/signal POST and rejects task/CRDT keys with HTTP 422:
+const validated = validateSignalEnvelope(parsed.body); // FORBIDDEN_DATA_KEYS -&gt; status: 422
+// Durable Object SQLite stores ONLY SDP/ICE rows with 120s TTL (serverTaskStorage: 0)
+// Once RTCDataChannel("agent-crdt") opens in public/app.js:
+stopSignalPolling(); // Stops HTTP polling; server is completely off the task data path
+localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Element-Set merge</code></pre>
+      </details>
+      <div class="blueprint-shifts">
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What disappears</span>
+          <p>Central server task databases, continuous WebSocket fan-out costs for peer mutations, and server-side state reconciliation.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What becomes explicit</span>
+          <p>Strict HTTP <code>422</code> signaling boundaries (<code>validateSignalEnvelope</code>), 120s ephemeral SDP/ICE TTLs in <code>SwarmSignaling</code>, SHA-256 CRDT digests, and Web Locks leader leases.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Platform gaps remaining</span>
+          <p>WebRTC still requires an out-of-band HTTP/WebSocket signaling relay for SDP/ICE discovery, symmetric NATs need TURN relays, and <code>IndexedDB</code> storage remains per-origin.</p>
+        </div>
+      </div>
+    </section>
+
     <section class="inspector-section host-only" aria-label="Wire and state inspectors">
       <details class="wire-disclosure" id="wire-details-live" name="wire" open>
         <summary>Live Wire Inspector — Ephemeral DO Signaling vs P2P RTCDataChannel Frames</summary>
