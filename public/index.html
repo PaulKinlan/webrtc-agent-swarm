@@ -40,6 +40,34 @@
       </p>
     </section>
 
+    <section class="why-callout" aria-label="Why this lab exists and what it is useful for">
+      <div class="why-callout-grid">
+        <div class="why-callout-item">
+          <span class="why-label">Why this exists</span>
+          <p>
+            Coordinating multiple browser tabs or collaborators routinely defaults to pushing every piece of state through
+            a central server even when peers sit on the same machine or network.
+          </p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What it is good for</span>
+          <p>
+            Synchronizing peer state directly over <code>RTCDataChannel</code> + CRDT merges backed by
+            <code>IndexedDB</code> and Web Locks, while the Cloudflare Durable Object handles only WebRTC SDP/ICE
+            signaling (<code>422</code> rejects payload tasks).
+          </p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What to try first</span>
+          <p>
+            Click <strong>Mount Peer B</strong> (or <strong>1. Spawn Peer B &amp; Connect P2P</strong>), wait for the
+            <code>RTCDataChannel</code> connection to open, enqueue tasks on both sides with <strong>Enqueue Op</strong>,
+            and verify identical state digests across peers.
+          </p>
+        </div>
+      </div>
+    </section>
+
     <section class="concept-grid host-only" aria-label="Core architecture concepts">
       <article class="concept-card">
         <h2>1. The Problem</h2>
