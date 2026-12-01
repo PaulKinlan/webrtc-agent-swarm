@@ -13,10 +13,10 @@
 <body>
   <header class="topbar host-only">
     <div class="topbar-inner">
-      <nav class="breadcrumbs" aria-label="Motivation essays">
+      <nav class="breadcrumbs" aria-label="Related essays">
         <a href="https://aifoc.us/" target="_blank" rel="noopener noreferrer">aifoc.us</a>
         <span aria-hidden="true">/</span>
-        <a href="https://aifoc.us/agent-do-my-agent-loop/" target="_blank" rel="noopener noreferrer">Agent, do my agent loop</a>
+        <a href="https://aifoc.us/agent-do-my-agent-loop/" target="_blank" rel="noopener noreferrer">agent-do: my agent loop</a>
         <span aria-hidden="true">/</span>
         <a href="https://aifoc.us/super-apps/" target="_blank" rel="noopener noreferrer">Super Apps</a>
       </nav>
@@ -36,233 +36,62 @@
       <p class="lead">
         Two browser peers negotiate a short-lived WebRTC handshake through a Cloudflare SQLite Durable Object,
         then synchronize an ordered LWW-Element-Set / G-Log CRDT task queue directly over <code>RTCDataChannel</code>,
-        elect a single active coordinator with the <code>Web Locks API</code>, and persist state locally in <code>IndexedDB</code>.
+        elect a single active coordinator with <code>navigator.locks</code>, and persist state locally in <code>IndexedDB</code>.
       </p>
     </section>
 
-    <section class="why-callout" aria-label="Why this lab exists and what it is useful for">
+    <section class="why-callout host-only" aria-label="Problem statement and falsifiable hypothesis">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Why this exists</span>
+          <span class="why-label">Problem &amp; Hypothesis</span>
           <p>
-            Coordinating multiple browser tabs or collaborators routinely defaults to pushing every piece of state through
-            a central server even when peers sit on the same machine or network.
+            Multi-tab and multi-peer tools typically route every mutation through a central server database even when
+            browsers can connect directly. Using a Durable Object strictly for ephemeral SDP/ICE handshakes while
+            syncing CRDT logs over <code>RTCDataChannel</code> + <code>IndexedDB</code> keeps application state off-server.
           </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What it is good for</span>
+          <span class="why-label">Confirm Signal</span>
           <p>
-            Synchronizing peer state directly over <code>RTCDataChannel</code> + CRDT merges backed by
-            <code>IndexedDB</code> and Web Locks, while the Cloudflare Durable Object handles only WebRTC SDP/ICE
-            signaling (<code>422</code> rejects payload tasks).
+            Peers converge on identical SHA-256 CRDT digests over <code>RTCDataChannel</code> with zero task bytes stored
+            on <code>SwarmSignaling</code> (HTTP <code>422</code> rejects task keys on the signaling endpoint), while
+            <code>navigator.locks</code> enforces single-leader coordination.
           </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What to try first</span>
+          <span class="why-label">Falsify Signal</span>
           <p>
-            Click <strong>Mount Peer B</strong> (or <strong>1. Spawn Peer B &amp; Connect P2P</strong>), wait for the
-            <code>RTCDataChannel</code> connection to open, enqueue tasks on both sides with <strong>Enqueue Op</strong>,
-            and verify identical state digests across peers.
+            Restrictive NATs or firewalls block direct UDP peer connections frequently enough to require a TURN relay
+            for consumer networks, pulling traffic back through relay infrastructure.
           </p>
         </div>
       </div>
     </section>
-    <nav class="lab-jump-bar" aria-label="Quick section navigation">
-      <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; Code &amp; Page Setup</a>
-      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; Skip to Live Interactive Demo</a>
+
+    <nav class="lab-jump-bar host-only" aria-label="Quick section navigation">
+      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; Live P2P Workbench</a>
+      <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
     </nav>
-    <section id="developer-code" class="dev-blueprint" aria-label="Developer code and future of web development blueprint">
-      <div class="blueprint-header">
-        <span class="blueprint-eyebrow">Developer Code &amp; Future of Web Development</span>
-        <h2>What You Actually Write With This Pattern</h2>
-        <p class="blueprint-intro">
-          Multi-tab and multi-peer agent workbenches default to routing every task mutation through a central server database
-          WebSocket. Moving task logs into a commutative CRDT over <code>RTCDataChannel</code>, persisted locally in
-          <code>IndexedDB</code> and coordinated with <code>navigator.locks</code>, keeps Cloudflare Durable Objects strictly
-          for ephemeral WebRTC SDP/ICE handshakes.
-        </p>
-        <div class="blueprint-files" aria-label="Real implementation source files">
-          <span class="blueprint-files-label">Real source files:</span>
-          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/index.html" target="_blank" rel="noopener noreferrer">public/index.html</a>
-          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/crdt-log.js" target="_blank" rel="noopener noreferrer">public/lib/crdt-log.js</a>
-          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/signaling-guard.js" target="_blank" rel="noopener noreferrer">public/lib/signaling-guard.js</a>
-          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
-          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
-        </div>
-      </div>
-      <div class="blueprint-compare">
-        <div class="blueprint-col">
-          <span class="blueprint-col-label blueprint-label-today">Today's pattern (the friction)</span>
-          <pre class="code-view blueprint-code" tabindex="0"><code>// Central server WebSocket persists and fans out every task mutation
-const ws = new WebSocket("wss://api.example.com/rooms/demo/tasks");
-function enqueueTask(title, role) {
-  // Every peer write traverses the central server database even on the same device
-  ws.send(JSON.stringify({ type: "task:create", title, role }));
-}
-ws.onmessage = (event) =&gt; {
-  renderTasks(JSON.parse(event.data).tasks); // Server owns ordering and durability
-};</code></pre>
-        </div>
-        <div class="blueprint-col">
-          <span class="blueprint-col-label blueprint-label-future">With this pattern (what you author)</span>
-          <pre class="code-view blueprint-code" tabindex="0"><code>// public/app.js &amp; public/lib/crdt-log.js — P2P RTCDataChannel + IndexedDB + Web Locks
-localState = appendOperation(localState, { peerId: localPeerId, kind: "add", title, role });
-await persistLocalState(); // Writes swarm_crdt_db in IndexedDB
-dataChannel.send(JSON.stringify({
-  kind: "crdt:sync", state: localState, digest: computeLogDigest(localState)
-}));
-// Single-leader election across tabs/iframes via Web Locks API:
-navigator.locks.request(lockName(), { ifAvailable: true }, async (lock) =&gt; {
-  if (!lock) return; // Contended: another peer holds the coordinator lock
-});</code></pre>
-        </div>
-      </div>
-      <details class="blueprint-details blueprint-setup" open>
-        <summary>Complete Page Setup: Real Definition, HTML Markup &amp; Wiring</summary>
-        <p class="blueprint-setup-note">
-          Verbatim task form and peer container markup in <code>public/index.html</code>, CRDT state and <code>FORBIDDEN_DATA_KEYS</code> signaling guard from <code>public/lib/crdt-log.js</code> and <code>public/lib/signaling-guard.js</code>, <code>IndexedDB</code> + <code>navigator.locks</code> + <code>RTCDataChannel</code> setup in <code>public/app.js</code>, and <code>SwarmSignaling</code> Durable Object handling in <code>src/worker.ts</code>.
-        </p>
-        <pre class="code-view blueprint-code" tabindex="0"><code>&lt;!-- 1. Page HTML Setup (public/index.html) --&gt;
-&lt;form id="task-form" class="task-form"&gt;
-  &lt;input id="task-title" type="text" required maxlength="120" autocomplete="off"&gt;
-  &lt;select id="task-role"&gt;&lt;option value="planner"&gt;planner&lt;/option&gt;&lt;option value="executor"&gt;executor&lt;/option&gt;&lt;/select&gt;
-  &lt;button type="submit"&gt;Enqueue Op&lt;/button&gt;
-&lt;/form&gt;
-&lt;ul id="task-list" class="task-list"&gt;&lt;/ul&gt;
-&lt;div id="peer-b-container" class="iframe-wrap"&gt;&lt;/div&gt;
-&lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
 
-// 2. CRDT Operation Schema &amp; HTTP 422 Signaling Guard (public/lib/crdt-log.js + public/lib/signaling-guard.js)
-// createCrdtState() -&gt; { version: 1, clock: 0, ops: [], tasks: {} }
-// CrdtOperation: { id: "${lamport}:${peerId}:${seq}", peerId, lamport, op: "enqueue"|"claim"|"complete"|"update"|"remove", payload: { taskId, title, role, status, assignee } }
-const ALLOWED_TYPES = new Set(["offer", "answer", "candidate", "bye"]);
-const ALLOWED_TOP_KEYS = new Set(["fromPeer", "toPeer", "type", "sdp", "candidate", "reason"]);
-const FORBIDDEN_DATA_KEYS = new Set(["tasks", "task", "taskId", "ops", "op", "crdt", "payload", "digest", "entries"]);
-// validateSignalEnvelope(rawBody) returns { ok: false, status: 422, error: "Signaling boundary violation..." } on any FORBIDDEN_DATA_KEYS match.
-
-// 3. IndexedDB, Web Locks, RTCDataChannel &amp; SwarmSignaling DO (public/app.js + src/worker.ts)
-const request = window.indexedDB.open("swarm_crdt_db", 1); // Stores: peer_logs (keyPath: partitionKey) &amp; task_entries (by_partition)
-navigator.locks.request(lockName(), { ifAvailable: true }, async (lock) =&gt; { /* Single active coordinator per room */ });
-const pc = new RTCPeerConnection(iceConfig);
-const channel = pc.createDataChannel("agent-crdt", { ordered: true });
-channel.onopen = () =&gt; {
-  stopSignalPolling(); // Server is off the task path once RTCDataChannel opens
-  channel.send(JSON.stringify({ kind: "crdt:sync", peerId: localPeerId, state: localState, digest: computeLogDigest(localState) }));
-};
-// src/worker.ts SwarmSignaling extends DurableObject&lt;Env&gt;:
-// SQLite table "signals" stores ONLY validated SDP/ICE envelopes (SIGNAL_TTL_MS = 120_000, setAlarm(expiresAt), serverTaskStorage: 0)
-// and POST /api/room/:id/signal returns HTTP 422 whenever validateSignalEnvelope(parsed.body) rejects FORBIDDEN_DATA_KEYS.</code></pre>
-      </details>
-      <details class="blueprint-details">
-        <summary>Core Plumbing Required Today (Browser + Edge / Protocol Contract)</summary>
-        <pre class="code-view blueprint-code" tabindex="0"><code>// src/worker.ts (SwarmSignaling DO) &amp; public/lib/signaling-guard.js
-// Worker validates every /api/room/:id/signal POST and rejects task/CRDT keys with HTTP 422:
-const validated = validateSignalEnvelope(parsed.body); // FORBIDDEN_DATA_KEYS -&gt; status: 422
-// Durable Object SQLite stores ONLY SDP/ICE rows with 120s TTL (serverTaskStorage: 0)
-// Once RTCDataChannel("agent-crdt") opens in public/app.js:
-stopSignalPolling(); // Stops HTTP polling; server is completely off the task data path
-localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Element-Set merge</code></pre>
-      </details>
-      <div class="blueprint-shifts">
-        <div class="blueprint-shift-card">
-          <span class="blueprint-shift-label">What disappears</span>
-          <p>Central server task databases, continuous WebSocket fan-out costs for peer mutations, and server-side state reconciliation.</p>
-        </div>
-        <div class="blueprint-shift-card">
-          <span class="blueprint-shift-label">What becomes explicit</span>
-          <p>Strict HTTP <code>422</code> signaling boundaries (<code>validateSignalEnvelope</code>), 120s ephemeral SDP/ICE TTLs in <code>SwarmSignaling</code>, SHA-256 CRDT digests, and Web Locks leader leases.</p>
-        </div>
-        <div class="blueprint-shift-card">
-          <span class="blueprint-shift-label">Platform gaps remaining</span>
-          <p>WebRTC still requires an out-of-band HTTP/WebSocket signaling relay for SDP/ICE discovery, symmetric NATs need TURN relays, and <code>IndexedDB</code> storage remains per-origin.</p>
-        </div>
-      </div>
-    </section>
     <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
-
-    <section class="concept-grid host-only" aria-label="Core architecture concepts">
-      <article class="concept-card">
-        <h2>1. The Problem</h2>
-        <p>
-          Browser multi-agent tools routinely push every task mutation through a centralized server database or WebSocket hub,
-          forcing server round-trips, persistent cloud storage, and central coordination bottlenecks even when agents run on the same host or local network.
-        </p>
-      </article>
-      <article class="concept-card">
-        <h2>2. The Goal</h2>
-        <p>
-          Keep the edge server strictly off the task data path. Use Cloudflare Workers and Durable Objects only as a temporary
-          WebRTC SDP and ICE relay, while all task operations, convergence digests, locks, and durable storage stay in browser primitives.
-        </p>
-      </article>
-      <article class="concept-card">
-        <h2>3. How It Works</h2>
-        <p>
-          <code>SwarmSignaling</code> stores SDP offers, answers, and ICE candidates in SQLite with a 120s TTL and rejects task payloads with HTTP 422.
-          Once <code>RTCDataChannel("agent-crdt")</code> opens, peers merge operations commutatively via Lamport clocks and converge to an identical SHA-256 digest.
-        </p>
-      </article>
-    </section>
-
-    <figure class="diagram-card host-only">
-      <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-title arch-desc">
-        <title id="arch-title">WebRTC Agent Swarm Architecture Diagram</title>
-        <desc id="arch-desc">
-          Peer A and Peer B exchange ephemeral SDP offers, answers, and ICE candidates through the SwarmSignaling SQLite Durable Object,
-          then open a direct peer-to-peer RTCDataChannel for CRDT task synchronization while coordinating via Web Locks and persisting to IndexedDB.
-        </desc>
-
-        <rect x="210" y="14" width="460" height="68" rx="6" class="svg-box-edge" />
-        <text x="440" y="38" text-anchor="middle" class="svg-title">SwarmSignaling Durable Object (SQLite · 120s TTL)</text>
-        <text x="440" y="57" text-anchor="middle" class="svg-sub">POST /api/room/:id/signal · GET/DELETE /signals · 0 task payloads stored</text>
-        <text x="440" y="73" text-anchor="middle" class="svg-meta" id="svg-do-status">Signaling Plane: Ephemeral Relay Only</text>
-
-        <path d="M 190 132 L 260 84" class="svg-signal-line" />
-        <path d="M 690 132 L 620 84" class="svg-signal-line" />
-        <text x="195" y="103" text-anchor="middle" class="svg-edge-label">SDP Offer + ICE</text>
-        <text x="685" y="103" text-anchor="middle" class="svg-edge-label">SDP Answer + ICE</text>
-
-        <rect x="24" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
-        <text x="169" y="158" text-anchor="middle" class="svg-title">Peer A (Host Workbench)</text>
-        <text x="169" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
-        <text x="169" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
-        <text x="169" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-a)</text>
-
-        <rect x="566" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
-        <text x="711" y="158" text-anchor="middle" class="svg-title">Peer B (Iframe or Tab 2)</text>
-        <text x="711" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
-        <text x="711" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
-        <text x="711" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-b)</text>
-
-        <path d="M 320 183 L 560 183" class="svg-p2p-line" id="svg-p2p-link" />
-        <polygon points="326,178 314,183 326,188" class="svg-p2p-arrow" />
-        <polygon points="554,178 566,183 554,188" class="svg-p2p-arrow" />
-        <rect x="342" y="156" width="196" height="48" rx="4" class="svg-pill" />
-        <text x="440" y="176" text-anchor="middle" class="svg-p2p-title">RTCDataChannel("agent-crdt")</text>
-        <text x="440" y="194" text-anchor="middle" class="svg-p2p-sub" id="svg-p2p-state">Direct P2P · Server Off-Path</text>
-      </svg>
-      <figcaption>
-        Figure 1: Signaling flows vertically through the ephemeral Durable Object during WebRTC setup; once open, CRDT operations flow horizontally over <code>RTCDataChannel</code>.
-      </figcaption>
-    </figure>
 
     <section class="try-section host-only" aria-labelledby="try-heading">
       <div class="section-head">
-        <h2 id="try-heading">3 Things To Try</h2>
-        <p class="section-note">Execute the full P2P handshake, concurrent CRDT convergence, and Web Locks coordination without a second device.</p>
+        <h2 id="try-heading">Run the Experiment</h2>
+        <p class="section-note">Verify P2P handshake setup, concurrent CRDT convergence, HTTP 422 signaling boundary enforcement, and Web Locks coordination.</p>
       </div>
       <div class="try-grid">
         <article class="try-card">
-          <h3>1. Mount Peer B &amp; Connect P2P</h3>
+          <h3>1. Spawn Peer B &amp; Connect P2P</h3>
           <p>
-            Spawns <code>/?peer=b&amp;room=&lt;room&gt;&amp;embed=1</code> inside the paired frame, exchanges SDP and ICE via <code>SwarmSignaling</code>, and stops HTTP polling once open.
+            Mounts <code>/?peer=b&amp;room=&lt;room&gt;&amp;embed=1</code> in the paired frame, exchanges SDP and ICE via <code>SwarmSignaling</code>, and stops HTTP polling once the channel opens.
           </p>
           <button type="button" id="btn-try-connect" class="btn btn-primary">1. Spawn Peer B &amp; Connect P2P</button>
         </article>
         <article class="try-card">
           <h3>2. Concurrent CRDT Ops &amp; Digest</h3>
           <p>
-            Dispatches conflicting-clock operations on Peer A and Peer B simultaneously over <code>RTCDataChannel</code> and verifies identical SHA-256 digests.
+            Dispatches colliding Lamport-clock operations on Peer A and Peer B simultaneously over <code>RTCDataChannel</code> and verifies identical SHA-256 digests.
           </p>
           <button type="button" id="btn-try-concurrent" class="btn btn-secondary">2. Dispatch Concurrent Ops (A + B)</button>
         </article>
@@ -292,12 +121,14 @@ localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Ele
         <div class="room-actions">
           <button type="submit" class="btn btn-secondary">Switch Room</button>
           <button type="button" id="btn-share-room" popovertarget="room-share-popover" class="btn btn-secondary">Open in Tab 2</button>
+          <button type="button" id="btn-test-422" class="btn btn-secondary">Test 422 Guard</button>
           <button type="button" id="btn-check-do" class="btn btn-secondary">Verify DO (0 Tasks)</button>
           <button type="button" id="btn-clear-signals" class="btn btn-danger-outline">Clear DO Signals</button>
         </div>
       </form>
       <div class="room-status-note">
         <span id="do-verify-badge" class="status-pill status-neutral">DO Server Tasks: 0</span>
+        <span id="guard-verify-badge" class="status-pill status-neutral">422 Guard: Not Probed</span>
         <span id="paired-digest-match" class="status-pill status-neutral">Peer Convergence: Pending P2P</span>
       </div>
       <div id="room-share-popover" popover="auto" class="popover-panel">
@@ -393,13 +224,13 @@ localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Ele
           </div>
         </header>
         <p class="paired-note" id="paired-note">
-          Mounting Peer B loads <code>/?peer=b&amp;room=demo-room&amp;embed=1</code> inside an isolated iframe with its own
-          <code>RTCPeerConnection</code> and its own <code>swarm_crdt_db</code> partition. All task state travels exclusively over WebRTC.
+          Mounting Peer B loads <code>/?peer=b&amp;room=demo-room&amp;embed=1</code> inside a same-origin iframe with its own
+          <code>RTCPeerConnection</code> and its own <code>swarm_crdt_db</code> partition. Task operations sync over WebRTC.
         </p>
         <div id="peer-b-container" class="iframe-wrap">
           <div class="iframe-placeholder" id="iframe-placeholder">
             <p>Peer B iframe is not mounted.</p>
-            <p class="placeholder-sub">Click <strong>1. Spawn Peer B &amp; Connect P2P</strong> or <strong>Mount Peer B</strong> to instantiate a live second peer.</p>
+            <p class="placeholder-sub">Click <strong>1. Spawn Peer B &amp; Connect P2P</strong> or <strong>Mount Peer B</strong> to instantiate a second peer.</p>
           </div>
         </div>
       </aside>
@@ -413,14 +244,14 @@ localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Ele
             <span class="inspector-metrics" id="wire-metrics">DO HTTP Calls: 0 · RTCDataChannel Frames: 0 · Server Task Payloads: 0</span>
             <button type="button" id="btn-clear-wire" class="btn btn-secondary btn-compact">Clear Log</button>
           </div>
-          <pre tabindex="0" class="code-view"><code id="wire-log">Initializing WebRTC Agent Swarm workbench…</code></pre>
+          <pre tabindex="0" class="code-view"><code id="wire-log" data-lang="wire">Initializing WebRTC Agent Swarm workbench…</code></pre>
         </div>
       </details>
 
       <details class="wire-disclosure" id="wire-details-crdt" name="wire">
         <summary>Canonical CRDT Log &amp; SHA-256 Digest Input</summary>
         <div class="disclosure-body">
-          <pre tabindex="0" class="code-view"><code id="crdt-json-view">{}</code></pre>
+          <pre tabindex="0" class="code-view"><code id="crdt-json-view" data-lang="json">{}</code></pre>
         </div>
       </details>
 
@@ -431,17 +262,184 @@ localState = mergeCrdtStates(localState, incoming.state); // Commutative LWW-Ele
             <span class="inspector-metrics">Live snapshot of browser-native <code>navigator.locks.query()</code> and <code>swarm_crdt_db</code> records.</span>
             <button type="button" id="btn-refresh-storage" class="btn btn-secondary btn-compact">Refresh Snapshot</button>
           </div>
-          <pre tabindex="0" class="code-view"><code id="storage-locks-view">Loading storage and lock telemetry…</code></pre>
+          <pre tabindex="0" class="code-view"><code id="storage-locks-view" data-lang="json">Loading storage and lock telemetry…</code></pre>
         </div>
       </details>
+    </section>
+
+    <figure class="diagram-card host-only">
+      <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-title arch-desc">
+        <title id="arch-title">WebRTC Agent Swarm Architecture Diagram</title>
+        <desc id="arch-desc">
+          Peer A and Peer B exchange ephemeral SDP offers, answers, and ICE candidates through the SwarmSignaling SQLite Durable Object,
+          then open a direct peer-to-peer RTCDataChannel for CRDT task synchronization while coordinating via Web Locks and persisting to IndexedDB.
+        </desc>
+
+        <rect x="210" y="14" width="460" height="68" rx="6" class="svg-box-edge" />
+        <text x="440" y="38" text-anchor="middle" class="svg-title">SwarmSignaling Durable Object (SQLite · 120s TTL)</text>
+        <text x="440" y="57" text-anchor="middle" class="svg-sub">POST /api/room/:id/signal · GET/DELETE /signals · 0 task payloads stored</text>
+        <text x="440" y="73" text-anchor="middle" class="svg-meta" id="svg-do-status">Signaling Plane: Ephemeral Relay Only</text>
+
+        <path d="M 190 132 L 260 84" class="svg-signal-line" />
+        <path d="M 690 132 L 620 84" class="svg-signal-line" />
+        <text x="195" y="103" text-anchor="middle" class="svg-edge-label">SDP Offer + ICE</text>
+        <text x="685" y="103" text-anchor="middle" class="svg-edge-label">SDP Answer + ICE</text>
+
+        <rect x="24" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
+        <text x="169" y="158" text-anchor="middle" class="svg-title">Peer A (Host Workbench)</text>
+        <text x="169" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
+        <text x="169" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
+        <text x="169" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-a)</text>
+
+        <rect x="566" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
+        <text x="711" y="158" text-anchor="middle" class="svg-title">Peer B (Iframe or Tab 2)</text>
+        <text x="711" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
+        <text x="711" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
+        <text x="711" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-b)</text>
+
+        <path d="M 320 183 L 560 183" class="svg-p2p-line" id="svg-p2p-link" />
+        <polygon points="326,178 314,183 326,188" class="svg-p2p-arrow" />
+        <polygon points="554,178 566,183 554,188" class="svg-p2p-arrow" />
+        <rect x="342" y="156" width="196" height="48" rx="4" class="svg-pill" />
+        <text x="440" y="176" text-anchor="middle" class="svg-p2p-title">RTCDataChannel("agent-crdt")</text>
+        <text x="440" y="194" text-anchor="middle" class="svg-p2p-sub" id="svg-p2p-state">Direct P2P · Server Off-Path</text>
+      </svg>
+      <figcaption>
+        Figure 1: Signaling flows vertically through the ephemeral Durable Object during WebRTC setup; once open, CRDT operations flow horizontally over <code>RTCDataChannel</code>.
+      </figcaption>
+    </figure>
+
+    <section id="developer-code" class="dev-blueprint host-only" aria-label="How this lab is set up">
+      <div class="blueprint-header">
+        <span class="blueprint-eyebrow">How This Is Set Up</span>
+        <h2>Signaling Plane vs. Peer-to-Peer Data Plane</h2>
+        <p class="blueprint-intro">
+          Instead of routing every task write through a central WebSocket server, task mutations stay in a deterministic
+          LWW-Element-Set CRDT synced directly over <code>RTCDataChannel</code>, persisted locally in <code>IndexedDB</code>,
+          and coordinated with <code>navigator.locks</code>. The Cloudflare Durable Object stores only 120-second SDP/ICE rows.
+        </p>
+        <div class="blueprint-files" aria-label="Implementation source files">
+          <span class="blueprint-files-label">Source files:</span>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/index.html" target="_blank" rel="noopener noreferrer">public/index.html</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/crdt-log.js" target="_blank" rel="noopener noreferrer">public/lib/crdt-log.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/signaling-guard.js" target="_blank" rel="noopener noreferrer">public/lib/signaling-guard.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
+        </div>
+      </div>
+
+      <div class="blueprint-compare">
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-today">Server-centered sync (baseline)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// Central server WebSocket persists and fans out every task mutation
+const ws = new WebSocket("wss://api.example.com/rooms/demo/tasks");
+function enqueueTask(title, role) {
+  // Every peer write traverses the central server even on one machine
+  ws.send(JSON.stringify({ type: "task:create", title, role }));
+}
+ws.onmessage = (event) =&gt; {
+  renderTasks(JSON.parse(event.data).tasks); // Server owns state &amp; order
+};</code></pre>
+        </div>
+        <div class="blueprint-col">
+          <span class="blueprint-col-label blueprint-label-future">P2P CRDT + ephemeral signaling (this lab)</span>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// public/app.js + public/lib/crdt-log.js
+localState = appendOperation(localState, {
+  id: opId,
+  peerId: localPeerId,
+  lamport: localState.clock + 1,
+  op: "enqueue",
+  payload: { title, role },
+});
+await persistLocalState(); // Writes swarm_crdt_db in IndexedDB
+dataChannel.send(JSON.stringify({
+  kind: "crdt:sync",
+  peerId: localPeerId,
+  state: localState,
+  digest: computeLogDigest(localState),
+}));</code></pre>
+        </div>
+      </div>
+
+      <details class="blueprint-details blueprint-setup" open>
+        <summary>Page Markup, Signaling 422 Guard &amp; Durable Object Wiring</summary>
+        <p class="blueprint-setup-note">
+          Matches <code>public/index.html</code>, <code>public/lib/signaling-guard.js</code>, <code>public/app.js</code>, and <code>src/worker.ts</code>.
+        </p>
+        <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">&lt;!-- 1. Page HTML Setup (public/index.html) --&gt;
+&lt;form id="task-form" class="task-form"&gt;
+  &lt;input id="task-title" type="text" required maxlength="120" autocomplete="off"&gt;
+  &lt;select id="task-role"&gt;&lt;option value="planner"&gt;planner&lt;/option&gt;&lt;option value="executor"&gt;executor&lt;/option&gt;&lt;/select&gt;
+  &lt;button type="submit"&gt;Enqueue Op&lt;/button&gt;
+&lt;/form&gt;
+&lt;ul id="task-list" class="task-list"&gt;&lt;/ul&gt;
+&lt;div id="peer-b-container" class="iframe-wrap"&gt;&lt;/div&gt;
+&lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
+
+// 2. HTTP 422 Signaling Guard (public/lib/signaling-guard.js)
+const ALLOWED_TYPES = new Set(["offer", "answer", "candidate", "bye"]);
+const ALLOWED_TOP_KEYS = new Set(["fromPeer", "toPeer", "type", "sdp", "candidate", "reason"]);
+const FORBIDDEN_DATA_KEYS = new Set(["tasks", "task", "taskId", "ops", "op", "crdt", "payload", "digest", "entries"]);
+// validateSignalEnvelope(rawBody) rejects any FORBIDDEN_DATA_KEYS match with HTTP 422.
+
+// 3. IndexedDB, Web Locks, RTCDataChannel &amp; Durable Object (public/app.js + src/worker.ts)
+const request = window.indexedDB.open("swarm_crdt_db", 1); // peer_logs &amp; task_entries stores
+navigator.locks.request(`swarm-leader-${currentRoomId}`, { ifAvailable: true }, async (lock) =&gt; {
+  if (!lock) return; // Another peer holds the exclusive room leader lock
+});
+const pc = new RTCPeerConnection(getIceConfiguration());
+const channel = pc.createDataChannel("agent-crdt", { ordered: true });
+channel.onopen = () =&gt; {
+  stopSignalPolling(); // Server is off the task path once RTCDataChannel opens
+  channel.send(JSON.stringify({
+    kind: "crdt:sync",
+    peerId: localPeerId,
+    state: localState,
+    digest: computeLogDigest(localState),
+  }));
+};
+// src/worker.ts SwarmSignaling Durable Object:
+// SQLite table "signals" keeps SDP/ICE rows for 120_000 ms (alarm cleanup, serverTaskStorage: 0).</code></pre>
+      </details>
+
+      <details class="blueprint-details">
+        <summary>Worker Boundary &amp; Commutative Merge Contract</summary>
+        <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// src/worker.ts — /api/room/:id/signal POST handler
+const validated = validateSignalEnvelope(parsed.body);
+if (!validated.ok) {
+  return jsonResponse({ error: validated.error }, validated.status); // 422 on task/CRDT keys
+}
+const result = await stub.postSignal(roomId, validated.signal);
+return jsonResponse(result, 201);
+
+// public/app.js — Commutative LWW-Element-Set merge on RTCDataChannel message
+localState = mergeCrdtStates(localState, incoming.state);
+await persistLocalState();
+const digest = computeLogDigest(localState); // FIPS 180-4 SHA-256 over canonical ops</code></pre>
+      </details>
+
+      <div class="blueprint-shifts">
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What moves off-server</span>
+          <p>Task storage, continuous WebSocket fan-out for peer writes, and server-side state ordering.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">What is enforced explicitly</span>
+          <p>HTTP <code>422</code> signaling validation (<code>validateSignalEnvelope</code>), 120s SQLite signal TTLs, SHA-256 CRDT digests, and Web Locks leader leases.</p>
+        </div>
+        <div class="blueprint-shift-card">
+          <span class="blueprint-shift-label">Platform limits tested</span>
+          <p>WebRTC still needs an out-of-band signaling relay for SDP/ICE discovery, symmetric NATs require TURN relays, and <code>IndexedDB</code> remains per-origin.</p>
+        </div>
+      </div>
     </section>
   </main>
 
   <footer class="site-footer host-only">
     <p>
       WebRTC Agent Swarm · Cloudflare Workers + SQLite Durable Objects (<code>SwarmSignaling</code>) ·
-      <a href="https://aifoc.us/agent-do-my-agent-loop/" target="_blank" rel="noopener noreferrer">Essay: Agent Loop</a> ·
-      <a href="https://aifoc.us/super-apps/" target="_blank" rel="noopener noreferrer">Essay: Super Apps</a> ·
+      <a href="https://aifoc.us/agent-do-my-agent-loop/" target="_blank" rel="noopener noreferrer">agent-do: my agent loop</a> ·
+      <a href="https://aifoc.us/super-apps/" target="_blank" rel="noopener noreferrer">Super Apps</a> ·
       <a href="https://github.com/PaulKinlan/webrtc-agent-swarm" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
     </p>
   </footer>

@@ -6,6 +6,7 @@ import {
   mergeCrdtStates,
   validateRoomId,
 } from "/lib/crdt-log.js";
+import { highlightElement } from "/lib/syntax-highlight.js";
 
 const DB_NAME = "swarm_crdt_db";
 const DB_VERSION = 1;
@@ -71,9 +72,11 @@ const el = {
   shareRoomUrl: document.getElementById("share-room-url"),
   btnCopyRoomUrl: document.getElementById("btn-copy-room-url"),
   copyFeedback: document.getElementById("copy-feedback"),
+  btnTest422: document.getElementById("btn-test-422"),
   btnCheckDo: document.getElementById("btn-check-do"),
   btnClearSignals: document.getElementById("btn-clear-signals"),
   doVerifyBadge: document.getElementById("do-verify-badge"),
+  guardVerifyBadge: document.getElementById("guard-verify-badge"),
   pairedDigestMatch: document.getElementById("paired-digest-match"),
   peerKicker: document.getElementById("peer-kicker"),
   peerHeading: document.getElementById("peer-heading"),
@@ -124,7 +127,7 @@ function logWire(channel, message) {
     wireLines.shift();
   }
   if (el.wireLog) {
-    el.wireLog.textContent = wireLines.join("\n");
+    highlightElement(el.wireLog, wireLines.join("\n"), "wire");
     el.wireLog.parentElement.scrollTop = el.wireLog.parentElement.scrollHeight;
   }
   updateWireMetrics();
@@ -428,13 +431,17 @@ async function refreshStorageAndLocksView() {
     }
   }
   const dbSnapshot = await readAllDbEntriesForRoom();
-  el.storageLocksView.textContent = JSON.stringify(
-    {
-      webLocks: lockSnapshot,
-      indexedDB: dbSnapshot,
-    },
-    null,
-    2
+  highlightElement(
+    el.storageLocksView,
+    JSON.stringify(
+      {
+        webLocks: lockSnapshot,
+        indexedDB: dbSnapshot,
+      },
+      null,
+      2
+    ),
+    "json"
   );
 }
 
@@ -505,18 +512,22 @@ function renderTelemetry() {
     }
   }
   if (el.crdtJsonView) {
-    el.crdtJsonView.textContent = JSON.stringify(
-      {
-        peerId: localPeerId,
-        roomId: currentRoomId,
-        digest,
-        clock: localState.clock,
-        opsCount: localState.ops.length,
-        tasks: localState.tasks,
-        ops: localState.ops,
-      },
-      null,
-      2
+    highlightElement(
+      el.crdtJsonView,
+      JSON.stringify(
+        {
+          peerId: localPeerId,
+          roomId: currentRoomId,
+          digest,
+          clock: localState.clock,
+          opsCount: localState.ops.length,
+          tasks: localState.tasks,
+          ops: localState.ops,
+        },
+        null,
+        2
+      ),
+      "json"
     );
   }
   updateWireMetrics();
@@ -1186,6 +1197,53 @@ async function clearRoomSignals() {
   return result;
 }
 
+async function probeSignalingGuard422() {
+  doHttpCalls += 1;
+  updateWireMetrics();
+  try {
+    const res = await fetch(`/api/room/${encodeURIComponent(currentRoomId)}/signal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fromPeer: localPeerId,
+        toPeer: remotePeerId,
+        type: "offer",
+        sdp: { type: "offer", sdp: "v=0\r\n" },
+        tasks: [{ title: "Forbidden task payload probe" }],
+      }),
+    });
+    let detail = "";
+    try {
+      const payload = await res.json();
+      detail = typeof payload.error === "string" ? payload.error : JSON.stringify(payload);
+    } catch {
+      detail = res.statusText;
+    }
+    if (res.status === 422) {
+      if (el.guardVerifyBadge) {
+        setStatusPill(el.guardVerifyBadge, "422 Guard: REJECTED task payload", "ok");
+      }
+      logWire(
+        "DO Guard 422",
+        `POST /api/room/${currentRoomId}/signal with "tasks" -> HTTP 422 REJECTED (${detail})`
+      );
+    } else {
+      if (el.guardVerifyBadge) {
+        setStatusPill(el.guardVerifyBadge, `422 Guard: Unexpected HTTP ${res.status}`, "danger");
+      }
+      logWire(
+        "DO Guard 422",
+        `POST /api/room/${currentRoomId}/signal returned unexpected HTTP ${res.status} (${detail})`
+      );
+    }
+  } catch (err) {
+    logWire(
+      "DO Guard 422",
+      `Probe failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 async function verifyDurableObjectState() {
   doHttpCalls += 1;
   updateWireMetrics();
@@ -1361,6 +1419,12 @@ function bindEvents() {
     });
   }
 
+  if (el.btnTest422) {
+    el.btnTest422.addEventListener("click", () => {
+      void probeSignalingGuard422();
+    });
+  }
+
   if (el.btnCheckDo) {
     el.btnCheckDo.addEventListener("click", () => {
       void verifyDurableObjectState();
@@ -1468,7 +1532,7 @@ function bindEvents() {
     el.btnClearWire.addEventListener("click", () => {
       wireLines.length = 0;
       if (el.wireLog) {
-        el.wireLog.textContent = "Wire inspector cleared.";
+        highlightElement(el.wireLog, "Wire inspector cleared.", "plain");
       }
     });
   }
@@ -1485,7 +1549,14 @@ function bindEvents() {
   });
 }
 
+function highlightStaticCodeBlocks() {
+  for (const codeEl of document.querySelectorAll("pre.blueprint-code code")) {
+    highlightElement(codeEl, undefined, codeEl.dataset?.lang || "js");
+  }
+}
+
 async function boot() {
+  highlightStaticCodeBlocks();
   if (localPeerId === "peer-b") {
     if (el.peerKicker) {
       el.peerKicker.textContent = isEmbed ? "PAIRED EMBEDDED PEER" : "SECOND TAB WORKBENCH";

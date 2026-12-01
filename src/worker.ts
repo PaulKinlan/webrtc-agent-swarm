@@ -50,9 +50,7 @@ function withSecurityHeaders(response: Response, noStore = false): Response {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("X-Swarm-Architecture", "ephemeral-signaling-only");
-  if (noStore) {
-    headers.set("Cache-Control", "no-store");
-  }
+  headers.set("Cache-Control", noStore ? "no-store" : "no-cache");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
