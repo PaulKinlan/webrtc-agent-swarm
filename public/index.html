@@ -38,39 +38,44 @@
 
   <main class="page-shell">
     <section class="hero host-only">
-      <p class="eyebrow">P2P BROWSER SWARM · EPHEMERAL CLOUDFLARE DURABLE OBJECT SIGNALING</p>
+      <p class="eyebrow">Peer-to-Peer Browser Sync · Ephemeral Signaling &amp; Local-First CRDTs</p>
       <h1>WebRTC Agent Swarm</h1>
       <p class="lead">
-        Two browser peers negotiate a short-lived WebRTC handshake through a Cloudflare SQLite Durable Object,
-        then synchronize an ordered LWW-Element-Set / G-Log CRDT task queue directly over <code>RTCDataChannel</code>
-        using incremental operations and vector-clock deltas, elect a single active coordinator with <code>navigator.locks</code>,
-        and persist state locally in <code>IndexedDB</code>.
+        Sync a shared task list directly between two browser tabs or devices without storing application state on a central server.
+        A <a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener noreferrer">Cloudflare Durable Object</a>
+        only handles the brief <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Signaling_and_video_calling" target="_blank" rel="noopener noreferrer">WebRTC signaling handshake</a>
+        (and rejects task data with HTTP <code>422</code>), while peers exchange incremental
+        <a href="https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type#LWW-Element-Set" target="_blank" rel="noopener noreferrer">LWW-Element-Set CRDT</a>
+        deltas over <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel" target="_blank" rel="noopener noreferrer"><code>RTCDataChannel</code></a>,
+        coordinate a single active leader with the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API" target="_blank" rel="noopener noreferrer">Web Locks API</a>,
+        and save offline state in <a href="https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API" target="_blank" rel="noopener noreferrer"><code>IndexedDB</code></a>.
       </p>
     </section>
 
-    <section class="why-callout host-only" aria-label="Problem statement and falsifiable hypothesis">
+    <section class="why-callout host-only" aria-label="Why this matters, what it opens up, and how the tests work">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Problem &amp; Hypothesis</span>
+          <span class="why-label">Why This Matters</span>
           <p>
-            Multi-tab and multi-peer tools typically route every mutation through a central server database even when
-            browsers can connect directly. Using a Durable Object strictly for ephemeral SDP/ICE handshakes while
-            syncing CRDT logs over <code>RTCDataChannel</code> + <code>IndexedDB</code> keeps application state off-server.
+            Coordinating work across open browser tabs or two collaborators usually sends every edit through a central
+            backend database even when both browsers are online together. Keeping the server strictly to the initial
+            WebRTC handshake removes application data from the signaling server and keeps local edits usable offline.
           </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Confirm Signal</span>
+          <span class="why-label">What This Opens Up</span>
           <p>
-            Peers converge on identical SHA-256 CRDT digests via <code>crdt:op</code> and vector-clock <code>crdt:delta</code>
-            frames over <code>RTCDataChannel</code> with zero task tables or rows in <code>SwarmSignaling</code> SQLite
-            (HTTP <code>422</code> rejects task keys on the signaling endpoint), while <code>navigator.locks</code> enforces single-leader coordination.
+            Tab-to-tab and browser-to-browser peer sync for local agent task queues, collaborative notes, and offline
+            checklists without operating central state servers, while verifying directly whether your network allows
+            direct UDP peer connections or needs a TURN relay.
           </p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Falsify Signal</span>
+          <span class="why-label">How The Tests Work</span>
           <p>
-            Restrictive NATs or firewalls block direct UDP peer connections frequently enough to require a TURN
-            <code>relay</code> candidate pair for consumer networks, pulling traffic back through relay infrastructure.
+            Mount Peer B in the paired iframe to complete a live WebRTC handshake and inspect <code>pc.getStats()</code>
+            ICE paths, run an offline-partition conflict where Peer A deletes while Peer B claims the same task, then
+            probe Web Locks leader contention, HTTP <code>422</code> rejection, and live Durable Object SQLite tables.
           </p>
         </div>
       </div>
@@ -85,28 +90,31 @@
 
     <section class="try-section host-only" aria-labelledby="try-heading">
       <div class="section-head">
-        <h2 id="try-heading">Run the Experiment</h2>
-        <p class="section-note">Verify P2P handshake setup, real offline-partition same-<code>taskId</code> LWW convergence, HTTP 422 signaling enforcement, and Web Locks coordination.</p>
+        <h2 id="try-heading">3 Things To Try</h2>
+        <p class="section-note">Test direct peer setup, offline conflict merging, server-side 422 payload rejection, and single-leader locking.</p>
       </div>
       <div class="try-grid">
         <article class="try-card">
-          <h3>1. Spawn Peer B &amp; Connect P2P</h3>
+          <h3>1. Connect Peer A &amp; Peer B Direct</h3>
           <p>
-            Mounts <code>/?peer=b&amp;room=&lt;room&gt;&amp;embed=1</code> inside a sandboxed paired iframe, exchanges SDP and ICE via <code>SwarmSignaling</code>, stops HTTP polling on open, and inspects <code>pc.getStats()</code> ICE candidate types.
+            Loads Peer B in the paired frame, completes the WebRTC handshake through <code>SwarmSignaling</code>, stops
+            HTTP polling once <code>RTCDataChannel</code> opens, and reads active ICE pair stats from <code>pc.getStats()</code>.
           </p>
           <button type="button" id="btn-try-connect" class="btn btn-primary">1. Spawn Peer B &amp; Connect P2P</button>
         </article>
         <article class="try-card">
-          <h3>2. Offline Partition &amp; LWW Conflict</h3>
+          <h3>2. Simulate Offline Conflict &amp; Merge</h3>
           <p>
-            Seeds a shared <code>taskId</code>, disconnects P2P cleanly, applies colliding offline ops (Peer A <code>remove</code> vs. Peer B <code>claim</code> at the exact same Lamport clock), then reconnects and converges via vector-clock delta sync.
+            Creates a shared task, disconnects P2P, applies colliding offline edits at the same Lamport clock (Peer A
+            deletes, Peer B claims), then reconnects and verifies both peers reach the exact same SHA-256 digest via delta sync.
           </p>
           <button type="button" id="btn-try-concurrent" class="btn btn-secondary">2. Run Offline LWW Conflict</button>
         </article>
         <article class="try-card">
-          <h3>3. Web Locks, 422 Guard &amp; DB</h3>
+          <h3>3. Test Locks, 422 Block &amp; Local DB</h3>
           <p>
-            Acquires <code>navigator.locks.request("swarm-leader-…")</code> with <code>ifAvailable: true</code>, triggers Peer B contention over <code>RTCDataChannel</code>, probes HTTP <code>422</code> rejection, and inspects <code>swarm_crdt_db</code>.
+            Claims the browser leader lock via <code>navigator.locks</code>, tests contention from Peer B, fires a blocked
+            task write at the signaling server (HTTP <code>422</code>), and inspects local <code>IndexedDB</code> storage.
           </p>
           <button type="button" id="btn-try-lock" class="btn btn-secondary">3. Probe Locks, 422 &amp; DB</button>
         </article>
@@ -289,16 +297,16 @@
     <figure class="diagram-card host-only" aria-labelledby="arch-title">
       <div class="arch-head">
         <span class="arch-kicker">Architecture</span>
-        <span id="arch-title" class="arch-heading">Ephemeral Durable Object signaling plane vs. direct P2P CRDT data plane</span>
+        <span id="arch-title" class="arch-heading">How ephemeral signaling hands off to direct peer-to-peer CRDT sync</span>
       </div>
 
       <section class="arch-worker-bar arch-do-plane" aria-label="SwarmSignaling Durable Object">
         <div class="arch-worker-head">
           <h3 class="arch-worker-title">SwarmSignaling Durable Object <code class="arch-inline-file">src/worker.ts</code></h3>
-          <span class="arch-worker-badge" id="arch-do-status">Signaling Plane: Ephemeral Relay Only</span>
+          <span class="arch-worker-badge" id="arch-do-status">Handshake Relay Only (Zero Tasks)</span>
         </div>
         <p class="arch-worker-desc">
-          SQLite table <code>signals</code> with 120s alarm TTL and HTTP <code>422</code> key allowlist (<code>signaling-guard.js</code>). Live <code>sqlite_master</code> + <code>COUNT(*)</code> introspection verifies zero task tables or rows on the server.
+          Stores only 120-second SDP/ICE handshake rows in SQLite and rejects task/CRDT keys with HTTP <code>422</code>. Live <code>sqlite_master</code> inspection confirms zero application task tables exist on the server.
         </p>
         <div class="arch-chip-row" aria-label="Signaling endpoints">
           <span class="arch-chip">POST /api/room/:id/signal</span>
@@ -309,23 +317,23 @@
       </section>
 
       <div class="arch-vertical-connector" aria-hidden="true">
-        <span class="arch-edge-label">SDP Offer / Answer + ICE (setup only)</span>
+        <span class="arch-edge-label">Handshake only (SDP + ICE)</span>
         <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
           <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
 
       <div class="arch-origin-zone">
-        <div class="arch-zone-label">Browser Peers · Direct P2P Data Plane (Server Off-Path)</div>
+        <div class="arch-zone-label">Browser Peers · Direct Peer-to-Peer Data Plane (Server Off-Path)</div>
         <div class="arch-flow">
           <section class="arch-node arch-node-peer" aria-label="Peer A host workbench">
-            <span class="arch-node-tag">Impolite Initiator</span>
+            <span class="arch-node-tag">Initiator</span>
             <h3 class="arch-node-title">Peer A (Host Workbench)</h3>
             <code class="arch-code-pill">RTCPeerConnection + crdt-log.js</code>
             <ul class="arch-bullets">
-              <li><code>navigator.locks("swarm-leader-&lt;room&gt;")</code></li>
-              <li><code>IndexedDB</code>: <code>swarm_crdt_db</code> (<code>peer-a</code>)</li>
-              <li><code>pc.getStats()</code> ICE candidate telemetry</li>
+              <li>Leader lock: <code>navigator.locks("swarm-leader-&lt;room&gt;")</code></li>
+              <li>Offline store: <code>IndexedDB</code> (<code>peer-a</code>)</li>
+              <li>ICE path telemetry via <code>pc.getStats()</code></li>
             </ul>
           </section>
 
@@ -338,20 +346,20 @@
           </div>
 
           <section class="arch-node arch-node-peer" aria-label="Peer B paired instance">
-            <span class="arch-node-tag">Polite Responder</span>
-            <h3 class="arch-node-title">Peer B (Sandboxed Iframe or Tab 2)</h3>
+            <span class="arch-node-tag">Responder</span>
+            <h3 class="arch-node-title">Peer B (Paired Frame or Tab 2)</h3>
             <code class="arch-code-pill">RTCPeerConnection + crdt-log.js</code>
             <ul class="arch-bullets">
               <li><code>sandbox="allow-scripts allow-same-origin allow-forms"</code></li>
-              <li><code>IndexedDB</code>: <code>swarm_crdt_db</code> (<code>peer-b</code>)</li>
-              <li>Vector-clock <code>crdt:hello</code> / <code>crdt:delta</code> sync</li>
+              <li>Offline store: <code>IndexedDB</code> (<code>peer-b</code>)</li>
+              <li>Vector-clock <code>crdt:hello</code> &amp; <code>crdt:delta</code> sync</li>
             </ul>
           </section>
         </div>
       </div>
 
       <figcaption>
-        Figure 1: Signaling flows vertically through the ephemeral Durable Object during WebRTC setup; once open, CRDT operations and vector-clock deltas flow directly over <code>RTCDataChannel</code> with the server off-path.
+        The server only brokers WebRTC setup messages; once <code>RTCDataChannel</code> opens, task operations and conflict deltas travel directly between peers.
       </figcaption>
     </figure>
 
@@ -477,6 +485,24 @@ await persistLocalState(); // currentLocalDigest computed once per transition</c
         </div>
       </div>
     </section>
+
+    <details class="glossary-panel host-only" aria-label="Key terms and further reading">
+      <summary>Key terms &amp; further reading</summary>
+      <dl class="glossary-list">
+        <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel" target="_blank" rel="noopener noreferrer">WebRTC <code>RTCDataChannel</code> &#8599;</a></dt>
+        <dd>An encrypted peer-to-peer data pipe between two browsers that carries arbitrary messages directly once the initial handshake finishes.</dd>
+        <dt><a href="https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type#LWW-Element-Set" target="_blank" rel="noopener noreferrer">LWW-Element-Set CRDT &#8599;</a></dt>
+        <dd>A conflict-free data structure where concurrent edits merge deterministically by highest Lamport clock and peer ID tie-break without a central coordinator.</dd>
+        <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Signaling_and_video_calling" target="_blank" rel="noopener noreferrer">WebRTC Signaling (SDP &amp; ICE) &#8599;</a></dt>
+        <dd>The short-lived setup exchange of session descriptions and network candidates required for two browsers to locate and connect to each other.</dd>
+        <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/getStats" target="_blank" rel="noopener noreferrer">ICE Candidate Telemetry (<code>pc.getStats()</code>) &#8599;</a></dt>
+        <dd>Browser transport metrics showing whether peers connected directly (<code>host</code> / <code>srflx</code>) or fell back to a <code>relay</code> (TURN) server.</dd>
+        <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API" target="_blank" rel="noopener noreferrer">Web Locks API (<code>navigator.locks</code>) &#8599;</a></dt>
+        <dd>An origin-scoped browser mutex used here so only one tab holds the active coordinator lease at a time and automatically releases it on tab close.</dd>
+        <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API" target="_blank" rel="noopener noreferrer">IndexedDB &#8599;</a></dt>
+        <dd>Persistent client-side browser storage that retains each peer's CRDT operation log across reloads and offline partitions.</dd>
+      </dl>
+    </details>
   </main>
 
   <footer class="site-footer host-only">
