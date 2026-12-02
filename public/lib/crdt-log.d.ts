@@ -49,6 +49,15 @@ export interface CrdtState {
   tasks: Record<string, CrdtTaskView>;
 }
 
+export interface CrdtDeltaResult {
+  ops: CrdtOperation[];
+  fullOpsCount: number;
+  deltaOpsCount: number;
+  fullBytes: number;
+  deltaBytes: number;
+  savedBytes: number;
+}
+
 export type RoomValidationResult =
   | { ok: true; roomId: string }
   | { ok: false; error: string };
@@ -67,4 +76,9 @@ export function mergeCrdtStates(
 ): CrdtState;
 export function listActiveTasks(state: CrdtState | null | undefined): CrdtTaskView[];
 export function computeLogDigest(state: CrdtState | null | undefined): string;
+export function computeVectorClock(state: CrdtState | null | undefined): Record<string, number>;
+export function computeDeltaOps(
+  localState: CrdtState | null | undefined,
+  remoteVectorClock: Record<string, number> | null | undefined
+): CrdtDeltaResult;
 export function validateRoomId(rawRoomId: unknown): RoomValidationResult;

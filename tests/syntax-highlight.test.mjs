@@ -134,9 +134,11 @@ describe("CSP-safe syntax highlighter and security invariants", () => {
     const files = [
       "public/app.js",
       "public/lib/crdt-log.js",
+      "public/lib/ice-stats.js",
       "public/lib/signaling-guard.js",
       "public/lib/syntax-highlight.js",
       "src/worker.ts",
+      "src/signaling-core.ts",
     ];
     const jsSinkRe =
       /\b(innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|document\.write|eval|Function)\b/;
@@ -150,6 +152,20 @@ describe("CSP-safe syntax highlighter and security invariants", () => {
     assert.equal(/<[^>]*\s+on[a-z]+\s*=/i.test(html), false, "Inline event handler in index.html");
     assert.equal(/<script(?![^>]*\bsrc=)/i.test(html), false, "Inline <script> in index.html");
     assert.equal(/<[^>]*\bsrcdoc\s*=/i.test(html), false, "srcdoc attribute in index.html");
+    assert.equal(/<svg[\s\S]*?<text\b/i.test(html), false, "Fixed <text> inside <svg> in index.html");
+
+    const externalBlankLinks = html.match(/<a\b[^>]*target="_blank"[^>]*>/gi) || [];
+    for (const tag of externalBlankLinks) {
+      assert.match(tag, /rel="noopener noreferrer"/i, `Missing rel="noopener noreferrer" on ${tag}`);
+    }
+
+    const css = fs.readFileSync(path.join(root, "public/styles.css"), "utf8");
+    assert.match(css, /@container\s+arch-diagram\b/, "Missing @container arch-diagram in styles.css");
+    assert.match(css, /color-scheme:\s*light dark;/, "Missing color-scheme: light dark in styles.css");
+
+    const appJs = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
+    assert.equal(/ui:dispatch-concurrent/.test(appJs), false, "Simulated postMessage shortcut must be removed");
+    assert.match(appJs, /setAttribute\("sandbox"/, "Peer B iframe must carry a sandbox attribute");
   });
 
   it("enforces embed-ready CSP frame-ancestors and no-cache static headers in src/worker.ts", () => {

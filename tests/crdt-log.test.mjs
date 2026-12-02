@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   appendOperation,
+  computeDeltaOps,
   computeLogDigest,
+  computeVectorClock,
   createCrdtState,
   listActiveTasks,
   mergeCrdtStates,
@@ -227,4 +229,70 @@ test("validateSignalEnvelope permits valid SDP/ICE signals and blocks task/CRDT 
   if (!forbiddenOps.ok) {
     assert.equal(forbiddenOps.status, 422);
   }
+});
+
+test("vector-clock delta sync transfers only missing ops and resolves offline same-taskId LWW conflicts", () => {
+  // Both peers start with a shared seeded task at Lamport 1
+  const seed = appendOperation(createCrdtState(), {
+    id: "seed-1",
+    peerId: "peer-a",
+    lamport: 1,
+    op: "enqueue",
+    payload: { taskId: "lww-task-1", title: "Shared task", role: "verifier" },
+  });
+
+  // Partition occurs: Peer A removes lww-task-1 @L2 while Peer B claims lww-task-1 @L2
+  const offlineA = appendOperation(seed, {
+    id: "offline-a-remove",
+    peerId: "peer-a",
+    lamport: 2,
+    op: "remove",
+    payload: { taskId: "lww-task-1" },
+  });
+  const offlineB = appendOperation(seed, {
+    id: "offline-b-claim",
+    peerId: "peer-b",
+    lamport: 2,
+    op: "claim",
+    payload: { taskId: "lww-task-1", assignee: "peer-b" },
+  });
+
+  assert.notEqual(computeLogDigest(offlineA), computeLogDigest(offlineB));
+
+  const vcA = computeVectorClock(offlineA);
+  const vcB = computeVectorClock(offlineB);
+  assert.deepEqual(vcA, { "peer-a": 2 });
+  assert.deepEqual(vcB, { "peer-a": 1, "peer-b": 2 });
+
+  const deltaAtoB = computeDeltaOps(offlineA, vcB);
+  const deltaBtoA = computeDeltaOps(offlineB, vcA);
+
+  // Each peer sends only its 1 new op instead of re-sending the seed op
+  assert.equal(deltaAtoB.deltaOpsCount, 1);
+  assert.equal(deltaAtoB.ops[0].id, "offline-a-remove");
+  assert.ok(deltaAtoB.savedBytes > 0);
+
+  assert.equal(deltaBtoA.deltaOpsCount, 1);
+  assert.equal(deltaBtoA.ops[0].id, "offline-b-claim");
+  assert.ok(deltaBtoA.savedBytes > 0);
+
+  // Applying deltas on both sides produces identical converged state & digest
+  const healedA = mergeCrdtStates(offlineA, {
+    version: 1,
+    clock: offlineB.clock,
+    ops: deltaBtoA.ops,
+    tasks: {},
+  });
+  const healedB = mergeCrdtStates(offlineB, {
+    version: 1,
+    clock: offlineA.clock,
+    ops: deltaAtoB.ops,
+    tasks: {},
+  });
+
+  assert.deepStrictEqual(healedA, healedB);
+  assert.equal(computeLogDigest(healedA), computeLogDigest(healedB));
+  assert.equal(healedA.tasks["lww-task-1"].removed, false);
+  assert.equal(healedA.tasks["lww-task-1"].status, "claimed");
+  assert.equal(healedA.tasks["lww-task-1"].assignee, "peer-b");
 });

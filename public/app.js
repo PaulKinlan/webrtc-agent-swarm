@@ -1,26 +1,35 @@
 import {
   appendOperation,
+  computeDeltaOps,
   computeLogDigest,
+  computeVectorClock,
   createCrdtState,
   listActiveTasks,
   mergeCrdtStates,
   validateRoomId,
-} from "/lib/crdt-log.js";
-import { highlightElement } from "/lib/syntax-highlight.js";
+} from "./lib/crdt-log.js";
+import { summarizeIceStats } from "./lib/ice-stats.js";
+import { highlightElement } from "./lib/syntax-highlight.js";
 
 const DB_NAME = "swarm_crdt_db";
 const DB_VERSION = 1;
 const STORE_LOGS = "peer_logs";
 const STORE_TASKS = "task_entries";
 const SIGNAL_POLL_MS = 350;
+const ICE_STATS_POLL_MS = 2000;
 
 const params = new URLSearchParams(window.location.search);
-const isEmbed = params.get("embed") === "1";
 const initialPeer = params.get("peer") === "b" ? "peer-b" : "peer-a";
+const isPeerEmbed = initialPeer === "peer-b" && params.get("embed") === "1";
+const isOuterEmbed =
+  !isPeerEmbed && (params.get("embed") === "1" || window.self !== window.top);
 const autoConnect = params.get("autoconnect") === "1";
 
-if (isEmbed) {
-  document.documentElement.classList.add("is-embed");
+if (isOuterEmbed || isPeerEmbed) {
+  document.documentElement.dataset.embed = "1";
+}
+if (isPeerEmbed) {
+  document.documentElement.classList.add("is-embed", "is-peer-embed");
 }
 
 const rawRoomParam = params.get("room") || "demo-room";
@@ -32,6 +41,8 @@ const isPolitePeer = localPeerId > remotePeerId; // "peer-b" > "peer-a" -> Peer 
 
 /** @type {import("./lib/crdt-log.d.ts").CrdtState} */
 let localState = createCrdtState();
+let currentLocalDigest = computeLogDigest(localState);
+/** @type {string | null} */
 let remoteReportedDigest = null;
 let remoteReportedClock = 0;
 
@@ -39,96 +50,148 @@ let remoteReportedClock = 0;
 let peerConnection = null;
 /** @type {RTCDataChannel | null} */
 let dataChannel = null;
+let connectionEpoch = 0;
 let makingOffer = false;
 let ignoreOffer = false;
 let isSettingRemoteAnswerPending = false;
 /** @type {RTCIceCandidateInit[]} */
 let pendingIceCandidates = [];
+/** @type {number | null} */
 let signalPollTimer = null;
+/** @type {number | null} */
+let iceStatsTimer = null;
 let afterSeq = 0;
 let isSignalingActive = false;
 
 let doHttpCalls = 0;
 let dcTxFrames = 0;
 let dcRxFrames = 0;
+let deltaBytesSaved = 0;
+let deltaSyncCount = 0;
+let lastServerTaskStorage = 0;
+/** @type {string[]} */
+let lastSqliteTables = [];
+let conflictDrillSeq = 0;
+let loggedActiveIceKey = "";
+
+/** @type {import("./lib/ice-stats.d.ts").IceTelemetrySummary} */
+let lastIceTelemetry = summarizeIceStats(null);
 
 /** @type {(() => void) | null} */
 let releaseCoordinatorLock = null;
 let lockStatusText = "Unlocked";
-let lockStatusMode = "neutral"; // "neutral" | "held" | "contended"
+/** @type {"neutral" | "held" | "contended"} */
+let lockStatusMode = "neutral";
+
+/** @type {Promise<IDBDatabase> | null} */
+let cachedDbPromise = null;
+
+/** @type {((taskId: string) => void) | null} */
+let pendingPartitionArmResolver = null;
+/** @type {number | null} */
+let pendingPartitionReconnectTimer = null;
 
 /** @type {string[]} */
 const wireLines = [];
 
+/**
+ * @template {HTMLElement} T
+ * @param {string} id
+ * @returns {T | null}
+ */
+function byId(id) {
+  return /** @type {T | null} */ (document.getElementById(id));
+}
+
 // DOM References
 const el = {
-  roomForm: document.getElementById("room-form"),
-  roomInput: document.getElementById("room-input"),
-  iceMode: document.getElementById("ice-mode"),
-  btnTryConnect: document.getElementById("btn-try-connect"),
-  btnTryConcurrent: document.getElementById("btn-try-concurrent"),
-  btnTryLock: document.getElementById("btn-try-lock"),
-  btnShareRoom: document.getElementById("btn-share-room"),
-  shareRoomUrl: document.getElementById("share-room-url"),
-  btnCopyRoomUrl: document.getElementById("btn-copy-room-url"),
-  copyFeedback: document.getElementById("copy-feedback"),
-  btnTest422: document.getElementById("btn-test-422"),
-  btnCheckDo: document.getElementById("btn-check-do"),
-  btnClearSignals: document.getElementById("btn-clear-signals"),
-  doVerifyBadge: document.getElementById("do-verify-badge"),
-  guardVerifyBadge: document.getElementById("guard-verify-badge"),
-  pairedDigestMatch: document.getElementById("paired-digest-match"),
-  peerKicker: document.getElementById("peer-kicker"),
-  peerHeading: document.getElementById("peer-heading"),
-  connStatus: document.getElementById("conn-status"),
-  peerDigest: document.getElementById("peer-digest"),
-  peerClock: document.getElementById("peer-clock"),
-  peerOpsCount: document.getElementById("peer-ops-count"),
-  lockBadge: document.getElementById("lock-badge"),
-  idbCount: document.getElementById("idb-count"),
-  dcStats: document.getElementById("dc-stats"),
-  remoteDigest: document.getElementById("remote-digest"),
-  btnConnect: document.getElementById("btn-connect"),
-  btnDisconnect: document.getElementById("btn-disconnect"),
-  btnAcquireLock: document.getElementById("btn-acquire-lock"),
-  btnReleaseLock: document.getElementById("btn-release-lock"),
-  btnSyncFull: document.getElementById("btn-sync-full"),
-  btnClearIdb: document.getElementById("btn-clear-idb"),
-  taskForm: document.getElementById("task-form"),
-  taskTitle: document.getElementById("task-title"),
-  taskRole: document.getElementById("task-role"),
-  taskList: document.getElementById("task-list"),
-  tombstoneSummary: document.getElementById("tombstone-summary"),
-  btnMountPeerB: document.getElementById("btn-mount-peer-b"),
-  btnUnmountPeerB: document.getElementById("btn-unmount-peer-b"),
-  pairedNote: document.getElementById("paired-note"),
-  peerBContainer: document.getElementById("peer-b-container"),
-  wireLog: document.getElementById("wire-log"),
-  wireMetrics: document.getElementById("wire-metrics"),
-  btnClearWire: document.getElementById("btn-clear-wire"),
-  crdtJsonView: document.getElementById("crdt-json-view"),
-  storageLocksView: document.getElementById("storage-locks-view"),
-  btnRefreshStorage: document.getElementById("btn-refresh-storage"),
-  wireDetailsLive: document.getElementById("wire-details-live"),
-  wireDetailsLocks: document.getElementById("wire-details-locks"),
-  svgDoStatus: document.getElementById("svg-do-status"),
-  svgP2pLink: document.getElementById("svg-p2p-link"),
-  svgP2pState: document.getElementById("svg-p2p-state"),
+  embedFullscreenLink: byId("embed-fullscreen-link"),
+  roomForm: byId("room-form"),
+  roomInput: /** @type {HTMLInputElement | null} */ (document.getElementById("room-input")),
+  iceMode: /** @type {HTMLSelectElement | null} */ (document.getElementById("ice-mode")),
+  btnTryConnect: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-connect")),
+  btnTryConcurrent: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-concurrent")),
+  btnTryLock: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-lock")),
+  btnShareRoom: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-share-room")),
+  shareRoomUrl: byId("share-room-url"),
+  btnCopyRoomUrl: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-copy-room-url")),
+  copyFeedback: byId("copy-feedback"),
+  btnTest422: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-test-422")),
+  btnCheckDo: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-check-do")),
+  btnClearSignals: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-clear-signals")),
+  doVerifyBadge: byId("do-verify-badge"),
+  guardVerifyBadge: byId("guard-verify-badge"),
+  pairedDigestMatch: byId("paired-digest-match"),
+  conflictVerifyBadge: byId("conflict-verify-badge"),
+  peerKicker: byId("peer-kicker"),
+  peerHeading: byId("peer-heading"),
+  connStatus: byId("conn-status"),
+  peerDigest: byId("peer-digest"),
+  peerClock: byId("peer-clock"),
+  peerOpsCount: byId("peer-ops-count"),
+  lockBadge: byId("lock-badge"),
+  idbCount: byId("idb-count"),
+  dcStats: byId("dc-stats"),
+  remoteDigest: byId("remote-digest"),
+  iceStats: byId("ice-stats"),
+  deltaStats: byId("delta-stats"),
+  btnConnect: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-connect")),
+  btnDisconnect: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-disconnect")),
+  btnAcquireLock: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-acquire-lock")),
+  btnReleaseLock: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-release-lock")),
+  btnSyncFull: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-sync-full")),
+  btnClearIdb: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-clear-idb")),
+  taskForm: /** @type {HTMLFormElement | null} */ (document.getElementById("task-form")),
+  taskTitle: /** @type {HTMLInputElement | null} */ (document.getElementById("task-title")),
+  taskRole: /** @type {HTMLSelectElement | null} */ (document.getElementById("task-role")),
+  taskList: byId("task-list"),
+  taskAnnouncer: byId("task-announcer"),
+  tombstoneSummary: byId("tombstone-summary"),
+  btnMountPeerB: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-mount-peer-b")),
+  btnUnmountPeerB: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-unmount-peer-b")),
+  pairedNote: byId("paired-note"),
+  peerBContainer: byId("peer-b-container"),
+  wireLog: byId("wire-log"),
+  wireMetrics: byId("wire-metrics"),
+  btnClearWire: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-clear-wire")),
+  crdtJsonView: byId("crdt-json-view"),
+  storageLocksView: byId("storage-locks-view"),
+  btnRefreshStorage: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-refresh-storage")),
+  wireDetailsLive: /** @type {HTMLDetailsElement | null} */ (document.getElementById("wire-details-live")),
+  wireDetailsLocks: /** @type {HTMLDetailsElement | null} */ (document.getElementById("wire-details-locks")),
+  archDoStatus: byId("arch-do-status"),
+  archP2pLink: byId("arch-p2p-link"),
+  archP2pState: byId("arch-p2p-state"),
 };
+
+/**
+ * Update local CRDT state and recompute its SHA-256 digest once per transition.
+ * @param {import("./lib/crdt-log.d.ts").CrdtState} nextState
+ */
+function setLocalState(nextState) {
+  localState = nextState;
+  currentLocalDigest = computeLogDigest(localState);
+}
 
 function nowStamp() {
   return new Date().toISOString().slice(11, 23);
 }
 
+/**
+ * @param {string} channel
+ * @param {string} message
+ */
 function logWire(channel, message) {
   const line = `[${nowStamp()}] [${localPeerId}] [${channel}] ${message}`;
   wireLines.push(line);
-  if (wireLines.length > 160) {
+  if (wireLines.length > 180) {
     wireLines.shift();
   }
   if (el.wireLog) {
     highlightElement(el.wireLog, wireLines.join("\n"), "wire");
-    el.wireLog.parentElement.scrollTop = el.wireLog.parentElement.scrollHeight;
+    if (el.wireLog.parentElement) {
+      el.wireLog.parentElement.scrollTop = el.wireLog.parentElement.scrollHeight;
+    }
   }
   updateWireMetrics();
 }
@@ -137,27 +200,99 @@ function updateWireMetrics() {
   if (el.wireMetrics) {
     el.wireMetrics.textContent = `DO HTTP Calls: ${doHttpCalls} · RTCDataChannel Frames: ${
       dcTxFrames + dcRxFrames
-    } (${dcTxFrames} tx / ${dcRxFrames} rx) · Server Task Payloads: 0`;
+    } (${dcTxFrames} tx / ${dcRxFrames} rx) · Server Task Rows: ${lastServerTaskStorage}`;
   }
   if (el.dcStats) {
     el.dcStats.textContent = `${dcTxFrames} tx / ${dcRxFrames} rx`;
   }
+  if (el.deltaStats) {
+    el.deltaStats.textContent =
+      deltaSyncCount > 0
+        ? `${deltaBytesSaved} B saved (${deltaSyncCount} delta${deltaSyncCount === 1 ? "" : "s"})`
+        : "0 B saved";
+  }
 }
 
+/**
+ * @param {string | null | undefined} hex
+ * @returns {string}
+ */
 function shortHex(hex) {
   if (!hex || typeof hex !== "string") return "—";
   return `${hex.slice(0, 12)}…${hex.slice(-6)}`;
 }
 
+/**
+ * @param {string} [roomId]
+ * @param {string} [peerId]
+ */
 function partitionKey(roomId = currentRoomId, peerId = localPeerId) {
   return `${roomId}::${peerId}`;
 }
 
+// ---------------- Embed Mode & ResizeObserver Height Bridge ----------------
+
+function setupEmbedHeightBridge() {
+  if (!isOuterEmbed) return;
+
+  if (el.embedFullscreenLink instanceof HTMLAnchorElement) {
+    const standaloneUrl = new URL(window.location.href);
+    standaloneUrl.searchParams.delete("embed");
+    el.embedFullscreenLink.href = standaloneUrl.toString();
+  }
+
+  if (window.self === window.top) return;
+
+  let scheduled = false;
+  let lastPostedHeight = 0;
+
+  const postHeight = () => {
+    scheduled = false;
+    const measured = Math.ceil(
+      Math.max(
+        document.documentElement.scrollHeight,
+        document.body ? document.body.scrollHeight : 0
+      )
+    );
+    if (measured <= 0 || measured === lastPostedHeight) return;
+    lastPostedHeight = measured;
+    window.parent.postMessage(
+      {
+        type: "aifocus:lab-height",
+        height: measured,
+      },
+      "*"
+    );
+  };
+
+  const schedulePost = () => {
+    if (scheduled) return;
+    scheduled = true;
+    window.requestAnimationFrame(postHeight);
+  };
+
+  if (typeof ResizeObserver === "function" && document.body) {
+    const observer = new ResizeObserver(schedulePost);
+    observer.observe(document.body);
+  }
+  window.addEventListener("load", schedulePost);
+  window.addEventListener("resize", schedulePost);
+  schedulePost();
+}
+
 // ---------------- IndexedDB (swarm_crdt_db) ----------------
 
+/**
+ * Reuse a single IndexedDB connection per peer context.
+ * @returns {Promise<IDBDatabase>}
+ */
 function openSwarmDb() {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) {
+    return cachedDbPromise;
+  }
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (!("indexedDB" in window)) {
+      cachedDbPromise = null;
       reject(new Error("IndexedDB unavailable"));
       return;
     }
@@ -172,15 +307,37 @@ function openSwarmDb() {
         taskStore.createIndex("by_partition", "partitionKey", { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Failed to open IndexedDB"));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
+      reject(request.error || new Error("Failed to open IndexedDB"));
+    };
   });
+  return cachedDbPromise;
+}
+
+function closeCachedDb() {
+  if (!cachedDbPromise) return;
+  const pending = cachedDbPromise;
+  cachedDbPromise = null;
+  void pending.then((db) => db.close()).catch(() => {});
 }
 
 async function loadPersistedState() {
   try {
     const db = await openSwarmDb();
     const key = partitionKey();
+    /** @type {{ state?: import("./lib/crdt-log.d.ts").CrdtState } | null} */
     const record = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_LOGS, "readonly");
       const store = tx.objectStore(STORE_LOGS);
@@ -188,18 +345,17 @@ async function loadPersistedState() {
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     if (record && record.state && Array.isArray(record.state.ops)) {
-      localState = mergeCrdtStates(createCrdtState(), record.state);
+      setLocalState(mergeCrdtStates(createCrdtState(), record.state));
       logWire(
         "IndexedDB",
         `Loaded ${localState.ops.length} CRDT ops from swarm_crdt_db (${key})`
       );
     } else {
-      localState = createCrdtState();
+      setLocalState(createCrdtState());
     }
   } catch (err) {
-    localState = createCrdtState();
+    setLocalState(createCrdtState());
     logWire(
       "IndexedDB",
       `Persistence fallback to memory (${err instanceof Error ? err.message : String(err)})`
@@ -222,7 +378,7 @@ async function persistLocalState() {
         partitionKey: key,
         roomId: currentRoomId,
         peerId: localPeerId,
-        digest: computeLogDigest(localState),
+        digest: currentLocalDigest,
         state: localState,
         updatedAt: Date.now(),
       });
@@ -252,10 +408,9 @@ async function persistLocalState() {
         }
       };
 
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => resolve(undefined);
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (err) {
     logWire(
       "IndexedDB",
@@ -280,14 +435,13 @@ async function wipeLocalPartition() {
           cursor.continue();
         }
       };
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => resolve(undefined);
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Ignore storage unavailability
   }
-  localState = createCrdtState();
+  setLocalState(createCrdtState());
   remoteReportedDigest = null;
   remoteReportedClock = 0;
   logWire("IndexedDB", `Cleared partition ${key} in swarm_crdt_db`);
@@ -298,19 +452,20 @@ async function wipeLocalPartition() {
 async function readAllDbEntriesForRoom() {
   try {
     const db = await openSwarmDb();
+    /** @type {Array<{ partitionKey: string, roomId: string, state?: { ops?: unknown[], clock?: number }, digest?: string, updatedAt: number }>} */
     const logs = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_LOGS, "readonly");
       const req = tx.objectStore(STORE_LOGS).getAll();
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error);
     });
+    /** @type {Array<{ partitionKey: string, roomId: string, taskId: string, title: string, status: string, removed: boolean, lamport: number }>} */
     const tasks = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_TASKS, "readonly");
       const req = tx.objectStore(STORE_TASKS).getAll();
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return {
       database: DB_NAME,
       roomLogs: logs
@@ -359,11 +514,18 @@ async function acquireCoordinatorLock() {
 
   let acquired = false;
   await new Promise((resolveProbe) => {
-    navigator.locks.request(lockName(), { ifAvailable: true }, async (lock) => {
+    void navigator.locks.request(lockName(), { ifAvailable: true }, async (lock) => {
       if (!lock) {
         lockStatusText = `Contended (${lockName()} held by other peer)`;
         lockStatusMode = "contended";
         logWire("WebLocks", `ifAvailable=true returned null — ${lockName()} already held`);
+        sendDataChannelFrame({
+          kind: "lock:notice",
+          peerId: localPeerId,
+          lockName: lockName(),
+          held: false,
+          contended: true,
+        });
         renderTelemetry();
         resolveProbe(false);
         return;
@@ -385,7 +547,7 @@ async function acquireCoordinatorLock() {
       await new Promise((releaseResolve) => {
         releaseCoordinatorLock = () => {
           releaseCoordinatorLock = null;
-          releaseResolve();
+          releaseResolve(undefined);
         };
       });
 
@@ -416,6 +578,7 @@ function releaseLockNow() {
 
 async function refreshStorageAndLocksView() {
   if (!el.storageLocksView) return;
+  /** @type {Record<string, unknown>} */
   let lockSnapshot = { supported: false };
   if ("locks" in navigator && typeof navigator.locks.query === "function") {
     try {
@@ -436,6 +599,11 @@ async function refreshStorageAndLocksView() {
     JSON.stringify(
       {
         webLocks: lockSnapshot,
+        iceTelemetry: lastIceTelemetry,
+        doSqlite: {
+          tables: lastSqliteTables,
+          serverTaskStorage: lastServerTaskStorage,
+        },
         indexedDB: dbSnapshot,
       },
       null,
@@ -445,8 +613,78 @@ async function refreshStorageAndLocksView() {
   );
 }
 
+// ---------------- ICE getStats() Telemetry ----------------
+
+async function collectIceStats() {
+  const pc = peerConnection;
+  if (!pc || typeof pc.getStats !== "function") {
+    lastIceTelemetry = summarizeIceStats(null);
+    if (el.iceStats) {
+      el.iceStats.textContent = lastIceTelemetry.summary;
+    }
+    return lastIceTelemetry;
+  }
+
+  try {
+    const report = await pc.getStats();
+    // Guard against stale pc after closePeerConnection()
+    if (pc !== peerConnection) return lastIceTelemetry;
+    const summary = summarizeIceStats(
+      /** @type {Iterable<Record<string, unknown>>} */ (/** @type {unknown} */ (report.values()))
+    );
+    lastIceTelemetry = summary;
+    if (el.iceStats) {
+      el.iceStats.textContent = summary.summary;
+    }
+    if (summary.hasActivePair) {
+      const pairKey = `${summary.localCandidateType}:${summary.remoteCandidateType}:${summary.protocol}`;
+      if (pairKey !== loggedActiveIceKey) {
+        loggedActiveIceKey = pairKey;
+        logWire(
+          "ICE Stats",
+          `pc.getStats() active pair: ${summary.summary} (gathered local: host=${summary.gatheredLocalTypes.host}, srflx=${summary.gatheredLocalTypes.srflx}, relay=${summary.gatheredLocalTypes.relay})`
+        );
+      }
+    }
+    return summary;
+  } catch (err) {
+    logWire(
+      "ICE Stats",
+      `getStats() error: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return lastIceTelemetry;
+  }
+}
+
+function stopIceStatsPolling() {
+  if (iceStatsTimer !== null) {
+    window.clearInterval(iceStatsTimer);
+    iceStatsTimer = null;
+  }
+}
+
+/**
+ * @param {number} epoch
+ */
+function startIceStatsPolling(epoch) {
+  stopIceStatsPolling();
+  void collectIceStats();
+  iceStatsTimer = window.setInterval(() => {
+    if (epoch !== connectionEpoch || !peerConnection) {
+      stopIceStatsPolling();
+      return;
+    }
+    void collectIceStats();
+  }, ICE_STATS_POLL_MS);
+}
+
 // ---------------- Rendering (DOM API only) ----------------
 
+/**
+ * @param {HTMLElement | null} element
+ * @param {string} text
+ * @param {"neutral" | "signaling" | "ok" | "warn" | "danger"} variant
+ */
 function setStatusPill(element, text, variant) {
   if (!element) return;
   element.textContent = text;
@@ -454,7 +692,7 @@ function setStatusPill(element, text, variant) {
 }
 
 function renderTelemetry() {
-  const digest = computeLogDigest(localState);
+  const digest = currentLocalDigest;
   const activeTasks = listActiveTasks(localState);
   const totalTaskEntries = Object.keys(localState.tasks || {}).length;
   const tombstones = Math.max(0, totalTaskEntries - activeTasks.length);
@@ -480,6 +718,9 @@ function renderTelemetry() {
     if (remoteReportedDigest) {
       el.remoteDigest.title = remoteReportedDigest;
     }
+  }
+  if (el.iceStats) {
+    el.iceStats.textContent = lastIceTelemetry.summary;
   }
   if (el.lockBadge) {
     el.lockBadge.textContent = lockStatusText;
@@ -519,6 +760,7 @@ function renderTelemetry() {
           peerId: localPeerId,
           roomId: currentRoomId,
           digest,
+          vectorClock: computeVectorClock(localState),
           clock: localState.clock,
           opsCount: localState.ops.length,
           tasks: localState.tasks,
@@ -542,6 +784,9 @@ function renderTaskList() {
     empty.className = "task-empty";
     empty.textContent = "No active tasks in local CRDT log. Enqueue an operation above.";
     el.taskList.replaceChildren(empty);
+    if (el.taskAnnouncer) {
+      el.taskAnnouncer.textContent = "0 active tasks in local CRDT log.";
+    }
     return;
   }
 
@@ -567,7 +812,8 @@ function renderTaskList() {
     statusBadge.className = `status-pill status-${statusVariant}`;
     statusBadge.textContent = task.status;
 
-    top.append(title, statusBadge);
+    top.appendChild(title);
+    top.appendChild(statusBadge);
 
     const meta = document.createElement("div");
     meta.className = "task-meta";
@@ -623,12 +869,19 @@ function renderTaskList() {
       });
     });
 
-    actions.append(claimBtn, completeBtn, removeBtn);
-    li.append(top, meta, actions);
+    actions.appendChild(claimBtn);
+    actions.appendChild(completeBtn);
+    actions.appendChild(removeBtn);
+    li.appendChild(top);
+    li.appendChild(meta);
+    li.appendChild(actions);
     fragment.appendChild(li);
   }
 
   el.taskList.replaceChildren(fragment);
+  if (el.taskAnnouncer) {
+    el.taskAnnouncer.textContent = `${active.length} active task${active.length === 1 ? "" : "s"} in local CRDT log.`;
+  }
 }
 
 function updateConnectionVisuals() {
@@ -655,19 +908,19 @@ function updateConnectionVisuals() {
     el.btnSyncFull.disabled = !dcOpen;
   }
 
-  if (el.svgP2pLink) {
-    el.svgP2pLink.classList.toggle("is-disconnected", !dcOpen);
+  if (el.archP2pLink) {
+    el.archP2pLink.classList.toggle("is-disconnected", !dcOpen);
   }
-  if (el.svgP2pState) {
-    el.svgP2pState.textContent = dcOpen
+  if (el.archP2pState) {
+    el.archP2pState.textContent = dcOpen
       ? "P2P OPEN · Server Off-Path"
       : isSignalingActive
       ? "Negotiating SDP / ICE…"
       : "Awaiting Handshake";
   }
-  if (el.svgDoStatus) {
-    el.svgDoStatus.textContent = dcOpen
-      ? "Signaling Idle (Off-Path) · 0 task payloads"
+  if (el.archDoStatus) {
+    el.archDoStatus.textContent = dcOpen
+      ? `Signaling Idle · ${lastServerTaskStorage} task rows`
       : "Signaling Plane: Ephemeral Relay Only";
   }
 }
@@ -678,8 +931,12 @@ function renderAll() {
   updateConnectionVisuals();
 }
 
-// ---------------- CRDT Operation Sync over RTCDataChannel ----------------
+// ---------------- CRDT Operation & Vector-Clock Delta Sync ----------------
 
+/**
+ * @param {Record<string, unknown>} frame
+ * @returns {boolean}
+ */
 function sendDataChannelFrame(frame) {
   if (!dataChannel || dataChannel.readyState !== "open") {
     return false;
@@ -691,6 +948,28 @@ function sendDataChannelFrame(frame) {
   return true;
 }
 
+function sendVectorClockHello() {
+  const vectorClock = computeVectorClock(localState);
+  const sent = sendDataChannelFrame({
+    kind: "crdt:hello",
+    peerId: localPeerId,
+    vectorClock,
+    digest: currentLocalDigest,
+    clock: localState.clock,
+    opsCount: localState.ops.length,
+  });
+  if (sent) {
+    logWire(
+      "RTCDataChannel TX",
+      `Sent vector-clock hello (${JSON.stringify(vectorClock)}) · digest=${shortHex(currentLocalDigest)}`
+    );
+  }
+  return sent;
+}
+
+/**
+ * @param {{ op: string, payload: Record<string, unknown>, explicitLamport?: number }} input
+ */
 async function emitLocalOperation({ op, payload, explicitLamport }) {
   const opId = `${localPeerId}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
   const lamport =
@@ -698,16 +977,18 @@ async function emitLocalOperation({ op, payload, explicitLamport }) {
       ? Math.floor(explicitLamport)
       : localState.clock + 1;
 
-  localState = appendOperation(localState, {
-    id: opId,
-    peerId: localPeerId,
-    lamport,
-    op,
-    payload,
-  });
+  setLocalState(
+    appendOperation(localState, {
+      id: opId,
+      peerId: localPeerId,
+      lamport,
+      op,
+      payload,
+    })
+  );
 
   await persistLocalState();
-  const digest = computeLogDigest(localState);
+  const digest = currentLocalDigest;
   const appendedOp = localState.ops.find((item) => item.id === opId);
 
   if (appendedOp) {
@@ -721,7 +1002,7 @@ async function emitLocalOperation({ op, payload, explicitLamport }) {
     logWire(
       sent ? "RTCDataChannel TX" : "Local CRDT",
       `${op} (${appendedOp.id} @L${appendedOp.lamport}) · digest=${shortHex(digest)}${
-        sent ? "" : " [queued locally until P2P opens]"
+        sent ? "" : " [offline — queued in IndexedDB until P2P reconnects]"
       }`
     );
   }
@@ -730,42 +1011,192 @@ async function emitLocalOperation({ op, payload, explicitLamport }) {
   await refreshStorageAndLocksView();
 }
 
+/**
+ * Execute Peer B's offline side of the true partition conflict drill (triggered
+ * exclusively via RTCDataChannel before disconnecting — zero postMessage bridge).
+ * @param {{ taskId: string, conflictLamport: number, reconnectDelayMs: number }} drill
+ */
+function executePeerBOfflinePartitionDrill(drill) {
+  if (pendingPartitionReconnectTimer !== null) {
+    window.clearTimeout(pendingPartitionReconnectTimer);
+    pendingPartitionReconnectTimer = null;
+  }
+
+  sendDataChannelFrame({
+    kind: "drill:partition-armed",
+    peerId: localPeerId,
+    taskId: drill.taskId,
+    conflictLamport: drill.conflictLamport,
+  });
+
+  logWire(
+    "LWW Drill",
+    `Armed offline partition for ${drill.taskId} @L${drill.conflictLamport}; tearing down P2P link…`
+  );
+
+  window.setTimeout(() => {
+    void (async () => {
+      closePeerConnection();
+      logWire(
+        "LWW Drill",
+        `P2P partitioned (OFFLINE). Writing local claim on ${drill.taskId} @L${drill.conflictLamport}…`
+      );
+      await emitLocalOperation({
+        op: "claim",
+        explicitLamport: drill.conflictLamport,
+        payload: {
+          taskId: drill.taskId,
+          assignee: localPeerId,
+        },
+      });
+    })();
+  }, 80);
+
+  pendingPartitionReconnectTimer = window.setTimeout(() => {
+    pendingPartitionReconnectTimer = null;
+    logWire(
+      "LWW Drill",
+      `Partition window ended. Reconnecting via SwarmSignaling DO for vector-clock delta merge…`
+    );
+    void startPeerConnection({ resetSeq: true });
+  }, drill.reconnectDelayMs);
+}
+
+/**
+ * @param {unknown} rawData
+ */
 async function handleIncomingDataChannelMessage(rawData) {
+  /** @type {Record<string, any>} */
   let msg;
   try {
     msg = JSON.parse(String(rawData));
   } catch {
     return;
   }
+  if (!msg || typeof msg !== "object") return;
 
   dcRxFrames += 1;
 
+  if (msg.kind === "crdt:hello") {
+    remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : remoteReportedDigest;
+    remoteReportedClock = typeof msg.clock === "number" ? msg.clock : remoteReportedClock;
+
+    const remoteClock =
+      msg.vectorClock && typeof msg.vectorClock === "object" ? msg.vectorClock : {};
+    const delta = computeDeltaOps(localState, remoteClock);
+
+    if (delta.ops.length > 0) {
+      deltaBytesSaved += delta.savedBytes;
+      deltaSyncCount += 1;
+      sendDataChannelFrame({
+        kind: "crdt:delta",
+        peerId: localPeerId,
+        ops: delta.ops,
+        clock: localState.clock,
+        digest: currentLocalDigest,
+        fullBytes: delta.fullBytes,
+        deltaBytes: delta.deltaBytes,
+        savedBytes: delta.savedBytes,
+      });
+      logWire(
+        "RTCDataChannel TX",
+        `Sent vector-clock delta (${delta.deltaOpsCount}/${delta.fullOpsCount} ops · ${delta.deltaBytes}B vs ${delta.fullBytes}B full · saved ${delta.savedBytes}B)`
+      );
+    } else if (typeof msg.digest === "string" && msg.digest !== currentLocalDigest) {
+      sendDataChannelFrame({
+        kind: "crdt:sync",
+        peerId: localPeerId,
+        state: localState,
+        digest: currentLocalDigest,
+      });
+      logWire(
+        "RTCDataChannel TX",
+        `Sent fallback CRDT sync (${localState.ops.length} ops) after digest mismatch`
+      );
+    } else {
+      sendDataChannelFrame({
+        kind: "crdt:ack",
+        peerId: localPeerId,
+        digest: currentLocalDigest,
+        clock: localState.clock,
+        opsCount: localState.ops.length,
+      });
+      logWire(
+        "RTCDataChannel RX",
+        `Peer ${msg.peerId} vector clock aligned — 0 delta ops needed`
+      );
+    }
+    renderTelemetry();
+    return;
+  }
+
+  if (msg.kind === "crdt:delta" && Array.isArray(msg.ops)) {
+    const beforeDigest = currentLocalDigest;
+    /** @type {import("./lib/crdt-log.d.ts").CrdtState} */
+    const deltaState = {
+      version: 1,
+      clock: typeof msg.clock === "number" ? msg.clock : localState.clock,
+      ops: msg.ops,
+      tasks: {},
+    };
+    setLocalState(mergeCrdtStates(localState, deltaState));
+    await persistLocalState();
+
+    remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : currentLocalDigest;
+    remoteReportedClock = typeof msg.clock === "number" ? msg.clock : localState.clock;
+
+    const saved = typeof msg.savedBytes === "number" ? msg.savedBytes : 0;
+    if (saved > 0) {
+      deltaBytesSaved += saved;
+      deltaSyncCount += 1;
+    }
+
+    logWire(
+      "RTCDataChannel RX",
+      `Merged delta (${msg.ops.length} ops from ${msg.peerId}, ${msg.deltaBytes ?? "?"}B vs ${
+        msg.fullBytes ?? "?"
+      }B full) · digest ${shortHex(beforeDigest)} -> ${shortHex(currentLocalDigest)}`
+    );
+
+    sendDataChannelFrame({
+      kind: "crdt:ack",
+      peerId: localPeerId,
+      digest: currentLocalDigest,
+      clock: localState.clock,
+      opsCount: localState.ops.length,
+    });
+
+    renderAll();
+    await refreshStorageAndLocksView();
+    return;
+  }
+
   if (msg.kind === "crdt:op" && msg.op) {
-    const beforeDigest = computeLogDigest(localState);
+    const beforeDigest = currentLocalDigest;
+    /** @type {import("./lib/crdt-log.d.ts").CrdtState} */
     const incomingState = {
       version: 1,
       clock: typeof msg.op.lamport === "number" ? msg.op.lamport : 0,
       ops: [msg.op],
       tasks: {},
     };
-    localState = mergeCrdtStates(localState, incomingState);
+    setLocalState(mergeCrdtStates(localState, incomingState));
     await persistLocalState();
-    const afterDigest = computeLogDigest(localState);
 
-    remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : afterDigest;
+    remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : currentLocalDigest;
     remoteReportedClock = typeof msg.clock === "number" ? msg.clock : localState.clock;
 
     logWire(
       "RTCDataChannel RX",
       `Merged op ${msg.op.id} (${msg.op.op} @L${msg.op.lamport} from ${msg.op.peerId}) · digest ${shortHex(
         beforeDigest
-      )} -> ${shortHex(afterDigest)}`
+      )} -> ${shortHex(currentLocalDigest)}`
     );
 
     sendDataChannelFrame({
       kind: "crdt:ack",
       peerId: localPeerId,
-      digest: afterDigest,
+      digest: currentLocalDigest,
       clock: localState.clock,
       opsCount: localState.ops.length,
     });
@@ -776,24 +1207,23 @@ async function handleIncomingDataChannelMessage(rawData) {
   }
 
   if (msg.kind === "crdt:sync" && msg.state) {
-    localState = mergeCrdtStates(localState, msg.state);
+    setLocalState(mergeCrdtStates(localState, msg.state));
     await persistLocalState();
-    const afterDigest = computeLogDigest(localState);
 
     remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : null;
     remoteReportedClock = msg.state?.clock || 0;
 
     logWire(
       "RTCDataChannel RX",
-      `Merged full CRDT sync (${msg.state.ops?.length ?? 0} ops from ${msg.peerId}) · digest=${shortHex(
-        afterDigest
+      `Merged fallback CRDT sync (${msg.state.ops?.length ?? 0} ops from ${msg.peerId}) · digest=${shortHex(
+        currentLocalDigest
       )}`
     );
 
     sendDataChannelFrame({
       kind: "crdt:ack",
       peerId: localPeerId,
-      digest: afterDigest,
+      digest: currentLocalDigest,
       clock: localState.clock,
       opsCount: localState.ops.length,
     });
@@ -814,11 +1244,41 @@ async function handleIncomingDataChannelMessage(rawData) {
     return;
   }
 
+  if (msg.kind === "drill:partition-arm" && typeof msg.taskId === "string") {
+    const conflictLamport =
+      typeof msg.conflictLamport === "number" ? msg.conflictLamport : localState.clock + 1;
+    const reconnectDelayMs =
+      typeof msg.reconnectDelayMs === "number" ? msg.reconnectDelayMs : 1250;
+    executePeerBOfflinePartitionDrill({
+      taskId: msg.taskId,
+      conflictLamport,
+      reconnectDelayMs,
+    });
+    return;
+  }
+
+  if (msg.kind === "drill:partition-armed" && typeof msg.taskId === "string") {
+    if (pendingPartitionArmResolver) {
+      const resolve = pendingPartitionArmResolver;
+      pendingPartitionArmResolver = null;
+      resolve(msg.taskId);
+    }
+    return;
+  }
+
+  if (msg.kind === "lock:probe") {
+    logWire("RTCDataChannel RX", `Received Web Lock contention probe from ${msg.peerId}`);
+    void acquireCoordinatorLock();
+    return;
+  }
+
   if (msg.kind === "lock:notice") {
-    logWire(
-      "RTCDataChannel RX",
-      `Peer ${msg.peerId} ${msg.held ? "acquired" : "released"} Web Lock ${msg.lockName}`
-    );
+    const stateDesc = msg.contended
+      ? "observed contention on"
+      : msg.held
+      ? "acquired"
+      : "released";
+    logWire("RTCDataChannel RX", `Peer ${msg.peerId} ${stateDesc} Web Lock ${msg.lockName}`);
     updateWireMetrics();
     await refreshStorageAndLocksView();
   }
@@ -826,6 +1286,9 @@ async function handleIncomingDataChannelMessage(rawData) {
 
 // ---------------- Ephemeral Durable Object Signaling + WebRTC ----------------
 
+/**
+ * @param {Record<string, unknown>} body
+ */
 async function postSignalToDo(body) {
   doHttpCalls += 1;
   updateWireMetrics();
@@ -869,6 +1332,30 @@ function stopSignalPolling() {
   updateConnectionVisuals();
 }
 
+/**
+ * Start or resume Durable Object signal polling without ever leaking duplicate timers.
+ * @param {number} epoch
+ */
+function startSignalPolling(epoch) {
+  if (epoch !== connectionEpoch || !peerConnection) return;
+  if (signalPollTimer !== null) {
+    window.clearInterval(signalPollTimer);
+    signalPollTimer = null;
+  }
+  isSignalingActive = true;
+  updateConnectionVisuals();
+  signalPollTimer = window.setInterval(() => {
+    if (epoch !== connectionEpoch || !peerConnection || !isSignalingActive) {
+      stopSignalPolling();
+      return;
+    }
+    void pollSignalsOnce(epoch);
+  }, SIGNAL_POLL_MS);
+}
+
+/**
+ * @returns {RTCConfiguration}
+ */
 function getIceConfiguration() {
   const mode = el.iceMode ? el.iceMode.value : "host-plus-stun";
   if (mode === "host-only") {
@@ -879,27 +1366,29 @@ function getIceConfiguration() {
   };
 }
 
-function attachDataChannel(channel) {
+/**
+ * @param {RTCDataChannel} channel
+ * @param {number} epoch
+ */
+function attachDataChannel(channel, epoch) {
   dataChannel = channel;
   dataChannel.onopen = () => {
+    if (epoch !== connectionEpoch) return;
     logWire(
       "RTCDataChannel",
-      `Channel "${channel.label}" OPEN (server now off data path; pausing DO polling)`
+      `Channel "${channel.label}" OPEN (server now off data path; stopping DO polling)`
     );
     stopSignalPolling();
     updateConnectionVisuals();
-    const digest = computeLogDigest(localState);
-    sendDataChannelFrame({
-      kind: "crdt:sync",
-      peerId: localPeerId,
-      state: localState,
-      digest,
-    });
+    startIceStatsPolling(epoch);
+    sendVectorClockHello();
     renderTelemetry();
   };
 
   dataChannel.onclose = () => {
+    if (epoch !== connectionEpoch) return;
     logWire("RTCDataChannel", `Channel "${channel.label}" closed`);
+    stopIceStatsPolling();
     updateConnectionVisuals();
   };
 
@@ -912,6 +1401,9 @@ function attachDataChannel(channel) {
   };
 }
 
+/**
+ * @param {RTCPeerConnection} pc
+ */
 async function drainPendingCandidates(pc) {
   while (pendingIceCandidates.length > 0 && pc.remoteDescription) {
     const cand = pendingIceCandidates.shift();
@@ -921,9 +1413,13 @@ async function drainPendingCandidates(pc) {
   }
 }
 
-async function handleSignalingRecord(record) {
+/**
+ * @param {{ seq: number, body?: any }} record
+ * @param {number} epoch
+ */
+async function handleSignalingRecord(record, epoch) {
   const pc = peerConnection;
-  if (!pc) return;
+  if (!pc || epoch !== connectionEpoch) return;
   const body = record.body;
   if (!body || typeof body !== "object") return;
 
@@ -943,12 +1439,14 @@ async function handleSignalingRecord(record) {
     isSettingRemoteAnswerPending = description.type === "answer";
     await pc.setRemoteDescription(description);
     isSettingRemoteAnswerPending = false;
+    if (epoch !== connectionEpoch) return;
     logWire("DO Signaling", `Applied remote ${description.type} (seq=${record.seq})`);
 
     await drainPendingCandidates(pc);
 
     if (description.type === "offer") {
       await pc.setLocalDescription();
+      if (epoch !== connectionEpoch) return;
       if (pc.localDescription) {
         await postSignalToDo({
           type: pc.localDescription.type,
@@ -979,16 +1477,21 @@ async function handleSignalingRecord(record) {
   }
 }
 
-async function pollSignalsOnce() {
-  if (!peerConnection || !isSignalingActive) return;
+/**
+ * @param {number} epoch
+ */
+async function pollSignalsOnce(epoch) {
+  if (epoch !== connectionEpoch || !peerConnection || !isSignalingActive) return;
   try {
     const data = await fetchSignalsFromDo();
+    if (epoch !== connectionEpoch) return;
     if (typeof data.latestSeq === "number" && data.latestSeq > afterSeq) {
       afterSeq = data.latestSeq;
     }
     if (Array.isArray(data.signals)) {
       for (const sig of data.signals) {
-        await handleSignalingRecord(sig);
+        if (epoch !== connectionEpoch) return;
+        await handleSignalingRecord(sig, epoch);
       }
     }
   } catch (err) {
@@ -997,7 +1500,11 @@ async function pollSignalsOnce() {
 }
 
 function closePeerConnection() {
+  connectionEpoch += 1;
   stopSignalPolling();
+  stopIceStatsPolling();
+  loggedActiveIceKey = "";
+  lastIceTelemetry = summarizeIceStats(null);
   if (dataChannel) {
     try {
       dataChannel.close();
@@ -1018,11 +1525,18 @@ function closePeerConnection() {
   ignoreOffer = false;
   isSettingRemoteAnswerPending = false;
   pendingIceCandidates = [];
+  if (el.iceStats) {
+    el.iceStats.textContent = lastIceTelemetry.summary;
+  }
   updateConnectionVisuals();
 }
 
+/**
+ * @param {{ resetSeq?: boolean }} [options]
+ */
 async function startPeerConnection({ resetSeq = false } = {}) {
   closePeerConnection();
+  const epoch = connectionEpoch;
   if (resetSeq) {
     afterSeq = 0;
   }
@@ -1034,7 +1548,7 @@ async function startPeerConnection({ resetSeq = false } = {}) {
   updateConnectionVisuals();
 
   pc.onicecandidate = async ({ candidate }) => {
-    if (!candidate) return;
+    if (!candidate || epoch !== connectionEpoch) return;
     try {
       await postSignalToDo({
         type: "candidate",
@@ -1051,9 +1565,11 @@ async function startPeerConnection({ resetSeq = false } = {}) {
   };
 
   pc.onnegotiationneeded = async () => {
+    if (epoch !== connectionEpoch) return;
     try {
       makingOffer = true;
       await pc.setLocalDescription();
+      if (epoch !== connectionEpoch) return;
       if (pc.localDescription) {
         await postSignalToDo({
           type: pc.localDescription.type,
@@ -1071,40 +1587,56 @@ async function startPeerConnection({ resetSeq = false } = {}) {
     }
   };
 
+  pc.oniceconnectionstatechange = () => {
+    if (epoch !== connectionEpoch || pc !== peerConnection) return;
+    if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+      void collectIceStats();
+    }
+  };
+
   pc.onconnectionstatechange = () => {
+    if (epoch !== connectionEpoch || pc !== peerConnection) return;
     logWire("WebRTC", `PeerConnection state -> ${pc.connectionState}`);
-    if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-      if (!isSignalingActive && dataChannel?.readyState !== "open") {
-        isSignalingActive = true;
+    if (pc.connectionState === "connected") {
+      void collectIceStats();
+    } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+      if (dataChannel?.readyState !== "open") {
+        startSignalPolling(epoch);
+        if (pc.connectionState === "failed" && !isPolitePeer && typeof pc.restartIce === "function") {
+          logWire("WebRTC", "Triggering ICE restart and resuming DO signaling poll");
+          pc.restartIce();
+        }
       }
     }
     updateConnectionVisuals();
   };
 
   pc.ondatachannel = (event) => {
+    if (epoch !== connectionEpoch) return;
     logWire("WebRTC", `Received remote RTCDataChannel "${event.channel.label}"`);
-    attachDataChannel(event.channel);
+    attachDataChannel(event.channel, epoch);
   };
 
   // Initiator creates the ordered DataChannel immediately
   if (!isPolitePeer) {
     const channel = pc.createDataChannel("agent-crdt", { ordered: true });
-    attachDataChannel(channel);
+    attachDataChannel(channel, epoch);
     logWire("WebRTC", `Created RTCDataChannel("agent-crdt") in room "${currentRoomId}"`);
   } else {
     logWire("WebRTC", `Listening for Peer A offer in room "${currentRoomId}"`);
   }
 
-  await pollSignalsOnce();
-  if (isSignalingActive) {
-    signalPollTimer = window.setInterval(() => {
-      void pollSignalsOnce();
-    }, SIGNAL_POLL_MS);
+  await pollSignalsOnce(epoch);
+  if (epoch === connectionEpoch && isSignalingActive && dataChannel?.readyState !== "open") {
+    startSignalPolling(epoch);
   }
 }
 
 // ---------------- Paired Peer B Iframe Management ----------------
 
+/**
+ * @param {boolean} autoconnectFlag
+ */
 function buildPeerBUrl(autoconnectFlag) {
   const url = new URL(window.location.origin);
   url.searchParams.set("peer", "b");
@@ -1115,12 +1647,18 @@ function buildPeerBUrl(autoconnectFlag) {
   return url;
 }
 
+/**
+ * @returns {HTMLIFrameElement | null}
+ */
 function getMountedIframe() {
-  return document.getElementById("peer-b-frame");
+  return /** @type {HTMLIFrameElement | null} */ (document.getElementById("peer-b-frame"));
 }
 
+/**
+ * @param {{ autoConnectPeerB?: boolean }} [options]
+ */
 function mountPeerBIframe({ autoConnectPeerB = true } = {}) {
-  if (!el.peerBContainer || localPeerId !== "peer-a") return;
+  if (!el.peerBContainer || localPeerId !== "peer-a") return null;
 
   const iframeUrl = buildPeerBUrl(autoConnectPeerB);
   iframeUrl.searchParams.set("embed", "1");
@@ -1128,6 +1666,7 @@ function mountPeerBIframe({ autoConnectPeerB = true } = {}) {
   const iframe = document.createElement("iframe");
   iframe.id = "peer-b-frame";
   iframe.className = "peer-b-frame";
+  iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
   iframe.title = `Peer B Embedded Workbench (${currentRoomId})`;
   iframe.src = iframeUrl.toString();
 
@@ -1137,7 +1676,7 @@ function mountPeerBIframe({ autoConnectPeerB = true } = {}) {
     el.btnUnmountPeerB.disabled = false;
   }
   if (el.pairedNote) {
-    el.pairedNote.textContent = `Mounted /?peer=b&room=${currentRoomId}&embed=1 inside sandboxed iframe. Tasks sync strictly over WebRTC RTCDataChannel.`;
+    el.pairedNote.textContent = `Mounted /?peer=b&room=${currentRoomId}&embed=1 inside a sandboxed iframe (sandbox="allow-scripts allow-same-origin allow-forms"). All task ops, partition drills, and lock probes sync over WebRTC RTCDataChannel.`;
   }
   logWire("Workbench", `Mounted Peer B iframe (${iframeUrl.pathname}${iframeUrl.search})`);
   return iframe;
@@ -1156,7 +1695,8 @@ function unmountPeerBIframe() {
   p2.textContent =
     "Click 1. Spawn Peer B & Connect P2P or Mount Peer B to instantiate a live second peer.";
 
-  placeholder.append(p1, p2);
+  placeholder.appendChild(p1);
+  placeholder.appendChild(p2);
   el.peerBContainer.replaceChildren(placeholder);
 
   if (el.btnUnmountPeerB) {
@@ -1164,6 +1704,10 @@ function unmountPeerBIframe() {
   }
 }
 
+/**
+ * @param {number} [timeoutMs]
+ * @returns {Promise<boolean>}
+ */
 function waitForDataChannelOpen(timeoutMs = 12000) {
   if (dataChannel && dataChannel.readyState === "open") {
     return Promise.resolve(true);
@@ -1172,6 +1716,28 @@ function waitForDataChannelOpen(timeoutMs = 12000) {
     const start = Date.now();
     const timer = window.setInterval(() => {
       if (dataChannel && dataChannel.readyState === "open") {
+        window.clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - start >= timeoutMs) {
+        window.clearInterval(timer);
+        resolve(false);
+      }
+    }, 80);
+  });
+}
+
+/**
+ * @param {number} [timeoutMs]
+ * @returns {Promise<boolean>}
+ */
+function waitForDigestMatch(timeoutMs = 5000) {
+  if (remoteReportedDigest === currentLocalDigest) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      if (remoteReportedDigest === currentLocalDigest) {
         window.clearInterval(timer);
         resolve(true);
       } else if (Date.now() - start >= timeoutMs) {
@@ -1251,36 +1817,51 @@ async function verifyDurableObjectState() {
     cache: "no-store",
   });
   const status = await res.json();
+  const tables = Array.isArray(status.sqliteTables) ? status.sqliteTables : [];
+  lastSqliteTables = tables;
+  lastServerTaskStorage =
+    typeof status.serverTaskStorage === "number" ? status.serverTaskStorage : 0;
+
   if (el.doVerifyBadge) {
+    const tableLabel = tables.length > 0 ? tables.join(", ") : "none";
     setStatusPill(
       el.doVerifyBadge,
-      `DO Server Tasks: ${status.serverTaskStorage} (${status.activeSignalCount} ephemeral signals)`,
-      "ok"
+      `DO SQLite [${tableLabel}]: ${lastServerTaskStorage} task rows · ${status.activeSignalCount} signals`,
+      lastServerTaskStorage === 0 ? "ok" : "danger"
     );
   }
   logWire(
     "DO Verify",
-    `GET /api/room/${currentRoomId}/status -> serverTaskStorage=${status.serverTaskStorage}, activeSignals=${status.activeSignalCount}`
+    `GET /api/room/${currentRoomId}/status -> sqlite_master=[${tables.join(
+      ","
+    )}], serverTaskStorage=${lastServerTaskStorage}, activeSignals=${status.activeSignalCount}`
   );
+  updateConnectionVisuals();
+  updateWireMetrics();
+  await refreshStorageAndLocksView();
   return status;
 }
 
-// ---------------- 3 Things To Try Orchestrators ----------------
+// ---------------- 3 Experiment Orchestrators ----------------
 
 async function runStep1SpawnAndConnect() {
-  if (dataChannel && dataChannel.readyState === "open" && getMountedIframe()) {
+  if (dataChannel && dataChannel.readyState === "open") {
     logWire("Step 1", "Peer A and Peer B are already connected over RTCDataChannel.");
+    await collectIceStats();
     return true;
   }
 
   logWire("Step 1", `Clearing stale signals and connecting Peer A <-> Peer B in room "${currentRoomId}"…`);
   await clearRoomSignals();
   await startPeerConnection({ resetSeq: true });
-  mountPeerBIframe({ autoConnectPeerB: true });
+  if (!getMountedIframe()) {
+    mountPeerBIframe({ autoConnectPeerB: true });
+  }
 
   const opened = await waitForDataChannelOpen(12000);
   if (opened) {
     logWire("Step 1", "RTCDataChannel open! Server polling stopped — server is now off the data path.");
+    await collectIceStats();
     await verifyDurableObjectState();
   } else {
     logWire("Step 1", "Timed out waiting for RTCDataChannel open; check ICE mode or inspect wire log.");
@@ -1288,41 +1869,133 @@ async function runStep1SpawnAndConnect() {
   return opened;
 }
 
-async function runStep2ConcurrentOps() {
+/**
+ * Step 2: Real offline-partition same-taskId LWW conflict resolution.
+ * Uses zero window.postMessage shortcuts: arms Peer B over RTCDataChannel,
+ * genuinely closes both peer connections, mutates the exact same taskId at
+ * identical Lamport clock on both offline peers, then reconnects and merges via delta sync.
+ */
+async function runStep2OfflinePartitionConflict() {
   const ready = await runStep1SpawnAndConnect();
   if (!ready) return;
 
-  if (!remoteReportedDigest) {
-    await new Promise((r) => window.setTimeout(r, 250));
-  }
+  conflictDrillSeq += 1;
+  const sharedTaskId = `lww-task-${conflictDrillSeq}`;
 
-  const targetLamport = Math.max(localState.clock, remoteReportedClock) + 1;
-  const frame = getMountedIframe();
-  if (frame && frame.contentWindow) {
-    // UI-only trigger so Peer B initiates its own independent local CRDT operation
-    frame.contentWindow.postMessage(
-      {
-        type: "ui:dispatch-concurrent",
-        targetLamport,
-        title: `Audit Web Locks state (peer-b @L${targetLamport})`,
-      },
-      window.location.origin
-    );
+  if (el.conflictVerifyBadge) {
+    setStatusPill(el.conflictVerifyBadge, `LWW Drill: Seeding ${sharedTaskId}…`, "signaling");
   }
 
   await emitLocalOperation({
     op: "enqueue",
-    explicitLamport: targetLamport,
     payload: {
-      title: `Validate CSP headers (peer-a @L${targetLamport})`,
+      taskId: sharedTaskId,
+      title: `Verify signaling boundary (${sharedTaskId})`,
       role: "verifier",
     },
   });
 
+  await waitForDigestMatch(3500);
+
+  const conflictLamport = Math.max(localState.clock, remoteReportedClock) + 1;
+  const armPromise = new Promise((resolve) => {
+    pendingPartitionArmResolver = (ackedTaskId) => resolve(ackedTaskId === sharedTaskId);
+    window.setTimeout(() => {
+      if (pendingPartitionArmResolver) {
+        pendingPartitionArmResolver = null;
+        resolve(false);
+      }
+    }, 2500);
+  });
+
+  sendDataChannelFrame({
+    kind: "drill:partition-arm",
+    peerId: localPeerId,
+    taskId: sharedTaskId,
+    conflictLamport,
+    reconnectDelayMs: 1300,
+  });
+
+  const armed = await armPromise;
+  if (!armed) {
+    if (el.conflictVerifyBadge) {
+      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Peer B did not ack arm", "warn");
+    }
+    logWire("Step 2", "Timed out waiting for Peer B partition arm ack over RTCDataChannel.");
+    return;
+  }
+
+  // Brief delay so Peer B's ack frame finishes cleanly before tearing down the socket
+  await new Promise((r) => window.setTimeout(r, 80));
+
+  // True network partition: close local RTCPeerConnection & RTCDataChannel
+  closePeerConnection();
+  if (el.conflictVerifyBadge) {
+    setStatusPill(
+      el.conflictVerifyBadge,
+      `LWW Drill: PARTITIONED — mutating ${sharedTaskId} @L${conflictLamport}`,
+      "warn"
+    );
+  }
   logWire(
     "Step 2",
-    `Dispatched concurrent ops at colliding Lamport clock @L${targetLamport} across Peer A and Peer B.`
+    `Network partitioned (P2P closed). Applying offline Peer A remove on ${sharedTaskId} @L${conflictLamport} while Peer B applies offline claim on ${sharedTaskId} @L${conflictLamport}…`
   );
+
+  await emitLocalOperation({
+    op: "remove",
+    explicitLamport: conflictLamport,
+    payload: { taskId: sharedTaskId },
+  });
+  const offlineDigestA = currentLocalDigest;
+  logWire(
+    "Step 2",
+    `Offline Peer A state diverged: ${sharedTaskId} removed=true · digest=${shortHex(offlineDigestA)}`
+  );
+
+  // Wait inside the offline window so both peers persist their conflicting ops independently
+  await new Promise((r) => window.setTimeout(r, 900));
+
+  logWire("Step 2", "Reconnecting Peer A via SwarmSignaling DO for vector-clock delta reconciliation…");
+  await clearRoomSignals();
+  await startPeerConnection({ resetSeq: true });
+
+  const reconnected = await waitForDataChannelOpen(12000);
+  if (!reconnected) {
+    if (el.conflictVerifyBadge) {
+      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnect timed out", "danger");
+    }
+    return;
+  }
+
+  const converged = await waitForDigestMatch(5000);
+  const resolvedTask = localState.tasks[sharedTaskId];
+  const claimWon =
+    Boolean(resolvedTask) &&
+    resolvedTask.removed === false &&
+    resolvedTask.status === "claimed" &&
+    resolvedTask.assignee === "peer-b";
+
+  if (converged && claimWon) {
+    if (el.conflictVerifyBadge) {
+      setStatusPill(
+        el.conflictVerifyBadge,
+        `LWW Converged ✓ (${sharedTaskId}: peer-b claim > peer-a remove @L${conflictLamport})`,
+        "ok"
+      );
+    }
+    logWire(
+      "Step 2",
+      `Partition healed! Deterministic LWW tie-break @L${conflictLamport}: peer-b claim > peer-a remove on ${sharedTaskId} · converged digest=${shortHex(
+        currentLocalDigest
+      )}`
+    );
+  } else {
+    if (el.conflictVerifyBadge) {
+      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnected (inspect log)", "warn");
+    }
+  }
+  await verifyDurableObjectState();
 }
 
 async function runStep3LocksAndStorage() {
@@ -1330,10 +2003,16 @@ async function runStep3LocksAndStorage() {
     el.wireDetailsLocks.open = true;
   }
   await acquireCoordinatorLock();
-  const frame = getMountedIframe();
-  if (frame && frame.contentWindow) {
-    frame.contentWindow.postMessage({ type: "ui:probe-lock" }, window.location.origin);
+  if (dataChannel && dataChannel.readyState === "open") {
+    sendDataChannelFrame({
+      kind: "lock:probe",
+      peerId: localPeerId,
+      lockName: lockName(),
+    });
+    logWire("Step 3", "Sent lock:probe over RTCDataChannel so Peer B tests ifAvailable:true contention");
   }
+  await probeSignalingGuard422();
+  await verifyDurableObjectState();
   await refreshStorageAndLocksView();
 }
 
@@ -1349,6 +2028,9 @@ function updateRoomShareUrl() {
   }
 }
 
+/**
+ * @param {string} nextRoomRaw
+ */
 async function switchRoom(nextRoomRaw) {
   const check = validateRoomId(nextRoomRaw);
   if (!check.ok) {
@@ -1374,26 +2056,6 @@ async function switchRoom(nextRoomRaw) {
 }
 
 function bindEvents() {
-  window.addEventListener("message", (event) => {
-    if (event.origin !== window.location.origin) return;
-    const msg = event.data;
-    if (!msg || typeof msg !== "object") return;
-
-    if (msg.type === "ui:dispatch-concurrent") {
-      const targetLamport =
-        typeof msg.targetLamport === "number" ? msg.targetLamport : localState.clock + 1;
-      const title =
-        typeof msg.title === "string" ? msg.title : `Peer op @L${targetLamport}`;
-      void emitLocalOperation({
-        op: "enqueue",
-        explicitLamport: targetLamport,
-        payload: { title, role: "executor" },
-      });
-    } else if (msg.type === "ui:probe-lock") {
-      void acquireCoordinatorLock();
-    }
-  });
-
   if (el.roomForm) {
     el.roomForm.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -1465,16 +2127,7 @@ function bindEvents() {
 
   if (el.btnSyncFull) {
     el.btnSyncFull.addEventListener("click", () => {
-      const digest = computeLogDigest(localState);
-      const ok = sendDataChannelFrame({
-        kind: "crdt:sync",
-        peerId: localPeerId,
-        state: localState,
-        digest,
-      });
-      if (ok) {
-        logWire("RTCDataChannel TX", `Pushed full CRDT state (${localState.ops.length} ops)`);
-      }
+      sendVectorClockHello();
     });
   }
 
@@ -1491,9 +2144,10 @@ function bindEvents() {
       const role = el.taskRole ? el.taskRole.value : "planner";
       if (!title) return;
       if (el.taskTitle) el.taskTitle.value = "";
+      const taskId = `task-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
       void emitLocalOperation({
         op: "enqueue",
-        payload: { title, role },
+        payload: { taskId, title, role },
       });
     });
   }
@@ -1518,7 +2172,7 @@ function bindEvents() {
 
   if (el.btnTryConcurrent) {
     el.btnTryConcurrent.addEventListener("click", () => {
-      void runStep2ConcurrentOps();
+      void runStep2OfflinePartitionConflict();
     });
   }
 
@@ -1539,32 +2193,42 @@ function bindEvents() {
 
   if (el.btnRefreshStorage) {
     el.btnRefreshStorage.addEventListener("click", () => {
-      void refreshStorageAndLocksView();
+      void collectIceStats().then(() => refreshStorageAndLocksView());
     });
   }
 
   window.addEventListener("beforeunload", () => {
+    if (pendingPartitionReconnectTimer !== null) {
+      window.clearTimeout(pendingPartitionReconnectTimer);
+      pendingPartitionReconnectTimer = null;
+    }
     releaseLockNow();
     closePeerConnection();
+    closeCachedDb();
   });
 }
 
 function highlightStaticCodeBlocks() {
-  for (const codeEl of document.querySelectorAll("pre.blueprint-code code")) {
-    highlightElement(codeEl, undefined, codeEl.dataset?.lang || "js");
+  for (const node of document.querySelectorAll("pre.blueprint-code code")) {
+    const codeEl = /** @type {HTMLElement} */ (node);
+    const lang = /** @type {import("./lib/syntax-highlight.d.ts").HighlightLanguage} */ (
+      codeEl.dataset?.lang || "js"
+    );
+    highlightElement(codeEl, undefined, lang);
   }
 }
 
 async function boot() {
+  setupEmbedHeightBridge();
   highlightStaticCodeBlocks();
   if (localPeerId === "peer-b") {
     if (el.peerKicker) {
-      el.peerKicker.textContent = isEmbed ? "PAIRED EMBEDDED PEER" : "SECOND TAB WORKBENCH";
+      el.peerKicker.textContent = isPeerEmbed ? "PAIRED EMBEDDED PEER" : "SECOND TAB WORKBENCH";
     }
     if (el.peerHeading) {
       el.peerHeading.textContent = "Peer B · Polite Responder";
     }
-    if (!isEmbed && el.peerBContainer) {
+    if (!isPeerEmbed && el.peerBContainer) {
       const note = document.createElement("div");
       note.className = "iframe-placeholder";
       const p = document.createElement("p");

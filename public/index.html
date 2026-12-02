@@ -11,6 +11,8 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link host-only" href="#live-demo">Skip to live workbench</a>
+
   <header class="topbar host-only">
     <div class="topbar-inner">
       <nav class="breadcrumbs" aria-label="Related essays">
@@ -29,14 +31,20 @@
     </div>
   </header>
 
+  <div class="embed-status-bar host-only" aria-label="Embedded lab status">
+    <span class="embed-status-title">WebRTC Agent Swarm · Ephemeral DO Signaling + P2P CRDT</span>
+    <a class="embed-open-link" id="embed-fullscreen-link" href="/" target="_blank" rel="noopener noreferrer">Open full screen &#8599;</a>
+  </div>
+
   <main class="page-shell">
     <section class="hero host-only">
       <p class="eyebrow">P2P BROWSER SWARM · EPHEMERAL CLOUDFLARE DURABLE OBJECT SIGNALING</p>
       <h1>WebRTC Agent Swarm</h1>
       <p class="lead">
         Two browser peers negotiate a short-lived WebRTC handshake through a Cloudflare SQLite Durable Object,
-        then synchronize an ordered LWW-Element-Set / G-Log CRDT task queue directly over <code>RTCDataChannel</code>,
-        elect a single active coordinator with <code>navigator.locks</code>, and persist state locally in <code>IndexedDB</code>.
+        then synchronize an ordered LWW-Element-Set / G-Log CRDT task queue directly over <code>RTCDataChannel</code>
+        using incremental operations and vector-clock deltas, elect a single active coordinator with <code>navigator.locks</code>,
+        and persist state locally in <code>IndexedDB</code>.
       </p>
     </section>
 
@@ -53,16 +61,16 @@
         <div class="why-callout-item">
           <span class="why-label">Confirm Signal</span>
           <p>
-            Peers converge on identical SHA-256 CRDT digests over <code>RTCDataChannel</code> with zero task bytes stored
-            on <code>SwarmSignaling</code> (HTTP <code>422</code> rejects task keys on the signaling endpoint), while
-            <code>navigator.locks</code> enforces single-leader coordination.
+            Peers converge on identical SHA-256 CRDT digests via <code>crdt:op</code> and vector-clock <code>crdt:delta</code>
+            frames over <code>RTCDataChannel</code> with zero task tables or rows in <code>SwarmSignaling</code> SQLite
+            (HTTP <code>422</code> rejects task keys on the signaling endpoint), while <code>navigator.locks</code> enforces single-leader coordination.
           </p>
         </div>
         <div class="why-callout-item">
           <span class="why-label">Falsify Signal</span>
           <p>
-            Restrictive NATs or firewalls block direct UDP peer connections frequently enough to require a TURN relay
-            for consumer networks, pulling traffic back through relay infrastructure.
+            Restrictive NATs or firewalls block direct UDP peer connections frequently enough to require a TURN
+            <code>relay</code> candidate pair for consumer networks, pulling traffic back through relay infrastructure.
           </p>
         </div>
       </div>
@@ -78,29 +86,29 @@
     <section class="try-section host-only" aria-labelledby="try-heading">
       <div class="section-head">
         <h2 id="try-heading">Run the Experiment</h2>
-        <p class="section-note">Verify P2P handshake setup, concurrent CRDT convergence, HTTP 422 signaling boundary enforcement, and Web Locks coordination.</p>
+        <p class="section-note">Verify P2P handshake setup, real offline-partition same-<code>taskId</code> LWW convergence, HTTP 422 signaling enforcement, and Web Locks coordination.</p>
       </div>
       <div class="try-grid">
         <article class="try-card">
           <h3>1. Spawn Peer B &amp; Connect P2P</h3>
           <p>
-            Mounts <code>/?peer=b&amp;room=&lt;room&gt;&amp;embed=1</code> in the paired frame, exchanges SDP and ICE via <code>SwarmSignaling</code>, and stops HTTP polling once the channel opens.
+            Mounts <code>/?peer=b&amp;room=&lt;room&gt;&amp;embed=1</code> inside a sandboxed paired iframe, exchanges SDP and ICE via <code>SwarmSignaling</code>, stops HTTP polling on open, and inspects <code>pc.getStats()</code> ICE candidate types.
           </p>
           <button type="button" id="btn-try-connect" class="btn btn-primary">1. Spawn Peer B &amp; Connect P2P</button>
         </article>
         <article class="try-card">
-          <h3>2. Concurrent CRDT Ops &amp; Digest</h3>
+          <h3>2. Offline Partition &amp; LWW Conflict</h3>
           <p>
-            Dispatches colliding Lamport-clock operations on Peer A and Peer B simultaneously over <code>RTCDataChannel</code> and verifies identical SHA-256 digests.
+            Seeds a shared <code>taskId</code>, disconnects P2P cleanly, applies colliding offline ops (Peer A <code>remove</code> vs. Peer B <code>claim</code> at the exact same Lamport clock), then reconnects and converges via vector-clock delta sync.
           </p>
-          <button type="button" id="btn-try-concurrent" class="btn btn-secondary">2. Dispatch Concurrent Ops (A + B)</button>
+          <button type="button" id="btn-try-concurrent" class="btn btn-secondary">2. Run Offline LWW Conflict</button>
         </article>
         <article class="try-card">
-          <h3>3. Web Locks &amp; IndexedDB</h3>
+          <h3>3. Web Locks, 422 Guard &amp; DB</h3>
           <p>
-            Acquires <code>navigator.locks.request("swarm-leader-…")</code> with <code>ifAvailable: true</code>, tests contention on Peer B, and inspects <code>swarm_crdt_db</code>.
+            Acquires <code>navigator.locks.request("swarm-leader-…")</code> with <code>ifAvailable: true</code>, triggers Peer B contention over <code>RTCDataChannel</code>, probes HTTP <code>422</code> rejection, and inspects <code>swarm_crdt_db</code>.
           </p>
-          <button type="button" id="btn-try-lock" class="btn btn-secondary">3. Acquire Coordinator &amp; Inspect DB</button>
+          <button type="button" id="btn-try-lock" class="btn btn-secondary">3. Probe Locks, 422 &amp; DB</button>
         </article>
       </div>
     </section>
@@ -122,14 +130,15 @@
           <button type="submit" class="btn btn-secondary">Switch Room</button>
           <button type="button" id="btn-share-room" popovertarget="room-share-popover" class="btn btn-secondary">Open in Tab 2</button>
           <button type="button" id="btn-test-422" class="btn btn-secondary">Test 422 Guard</button>
-          <button type="button" id="btn-check-do" class="btn btn-secondary">Verify DO (0 Tasks)</button>
+          <button type="button" id="btn-check-do" class="btn btn-secondary">Introspect DO SQLite</button>
           <button type="button" id="btn-clear-signals" class="btn btn-danger-outline">Clear DO Signals</button>
         </div>
       </form>
       <div class="room-status-note">
-        <span id="do-verify-badge" class="status-pill status-neutral">DO Server Tasks: 0</span>
+        <span id="do-verify-badge" class="status-pill status-neutral">DO SQLite: Pending Check</span>
         <span id="guard-verify-badge" class="status-pill status-neutral">422 Guard: Not Probed</span>
         <span id="paired-digest-match" class="status-pill status-neutral">Peer Convergence: Pending P2P</span>
+        <span id="conflict-verify-badge" class="status-pill status-neutral">LWW Partition Drill: Not Run</span>
       </div>
       <div id="room-share-popover" popover="auto" class="popover-panel">
         <h3>Pair a Second Browser Tab</h3>
@@ -177,6 +186,14 @@
             <dt>Remote Reported Digest</dt>
             <dd><code id="remote-digest" class="digest-code">—</code></dd>
           </div>
+          <div class="telemetry-item">
+            <dt>ICE Candidate Pair (getStats)</dt>
+            <dd><code id="ice-stats">No active ICE pair</code></dd>
+          </div>
+          <div class="telemetry-item">
+            <dt>Vector-Clock Delta Sync</dt>
+            <dd><code id="delta-stats">0 B saved</code></dd>
+          </div>
         </dl>
 
         <div class="peer-controls">
@@ -184,7 +201,7 @@
           <button type="button" id="btn-disconnect" class="btn btn-secondary" disabled>Disconnect</button>
           <button type="button" id="btn-acquire-lock" class="btn btn-secondary">Acquire Lock</button>
           <button type="button" id="btn-release-lock" class="btn btn-secondary" disabled>Release Lock</button>
-          <button type="button" id="btn-sync-full" class="btn btn-secondary" disabled>Push Sync</button>
+          <button type="button" id="btn-sync-full" class="btn btn-secondary" disabled>Delta Sync</button>
           <button type="button" id="btn-clear-idb" class="btn btn-danger-outline">Wipe Local DB</button>
         </div>
 
@@ -207,7 +224,8 @@
           <h3>Replicated LWW-Element-Set Tasks</h3>
           <span id="tombstone-summary" class="tombstone-note">0 tombstones</span>
         </div>
-        <ul id="task-list" class="task-list" aria-live="polite">
+        <p id="task-announcer" class="sr-only" aria-live="polite"></p>
+        <ul id="task-list" class="task-list">
           <li class="task-empty">No active tasks in local CRDT log.</li>
         </ul>
       </article>
@@ -215,7 +233,7 @@
       <aside class="peer-card paired-card host-only" id="paired-peer-card">
         <header class="peer-header">
           <div>
-            <p class="peer-kicker">SAME-PAGE P2P SANDBOX</p>
+            <p class="peer-kicker">SAME-PAGE P2P PAIRED FRAME</p>
             <h2>Peer B · Paired Iframe Instance</h2>
           </div>
           <div class="paired-actions">
@@ -224,8 +242,9 @@
           </div>
         </header>
         <p class="paired-note" id="paired-note">
-          Mounting Peer B loads <code>/?peer=b&amp;room=demo-room&amp;embed=1</code> inside a same-origin iframe with its own
-          <code>RTCPeerConnection</code> and its own <code>swarm_crdt_db</code> partition. Task operations sync over WebRTC.
+          Mounting Peer B loads <code>/?peer=b&amp;room=demo-room&amp;embed=1</code> inside an iframe with
+          <code>sandbox="allow-scripts allow-same-origin allow-forms"</code>, its own <code>RTCPeerConnection</code>,
+          and its own <code>swarm_crdt_db</code> partition. All task sync and partition drills run over WebRTC.
         </p>
         <div id="peer-b-container" class="iframe-wrap">
           <div class="iframe-placeholder" id="iframe-placeholder">
@@ -241,7 +260,7 @@
         <summary>Live Wire Inspector — Ephemeral DO Signaling vs P2P RTCDataChannel Frames</summary>
         <div class="disclosure-body">
           <div class="inspector-toolbar">
-            <span class="inspector-metrics" id="wire-metrics">DO HTTP Calls: 0 · RTCDataChannel Frames: 0 · Server Task Payloads: 0</span>
+            <span class="inspector-metrics" id="wire-metrics">DO HTTP Calls: 0 · RTCDataChannel Frames: 0 · Server Task Rows: 0</span>
             <button type="button" id="btn-clear-wire" class="btn btn-secondary btn-compact">Clear Log</button>
           </div>
           <pre tabindex="0" class="code-view"><code id="wire-log" data-lang="wire">Initializing WebRTC Agent Swarm workbench…</code></pre>
@@ -256,10 +275,10 @@
       </details>
 
       <details class="wire-disclosure" id="wire-details-locks" name="wire">
-        <summary>Web Locks API &amp; IndexedDB (swarm_crdt_db) Telemetry</summary>
+        <summary>Web Locks API, ICE Candidate Stats &amp; IndexedDB (swarm_crdt_db) Telemetry</summary>
         <div class="disclosure-body">
           <div class="inspector-toolbar">
-            <span class="inspector-metrics">Live snapshot of browser-native <code>navigator.locks.query()</code> and <code>swarm_crdt_db</code> records.</span>
+            <span class="inspector-metrics">Live snapshot of <code>navigator.locks.query()</code>, <code>pc.getStats()</code>, and <code>swarm_crdt_db</code> records.</span>
             <button type="button" id="btn-refresh-storage" class="btn btn-secondary btn-compact">Refresh Snapshot</button>
           </div>
           <pre tabindex="0" class="code-view"><code id="storage-locks-view" data-lang="json">Loading storage and lock telemetry…</code></pre>
@@ -267,45 +286,72 @@
       </details>
     </section>
 
-    <figure class="diagram-card host-only">
-      <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-title arch-desc">
-        <title id="arch-title">WebRTC Agent Swarm Architecture Diagram</title>
-        <desc id="arch-desc">
-          Peer A and Peer B exchange ephemeral SDP offers, answers, and ICE candidates through the SwarmSignaling SQLite Durable Object,
-          then open a direct peer-to-peer RTCDataChannel for CRDT task synchronization while coordinating via Web Locks and persisting to IndexedDB.
-        </desc>
+    <figure class="diagram-card host-only" aria-labelledby="arch-title">
+      <div class="arch-head">
+        <span class="arch-kicker">Architecture</span>
+        <span id="arch-title" class="arch-heading">Ephemeral Durable Object signaling plane vs. direct P2P CRDT data plane</span>
+      </div>
 
-        <rect x="210" y="14" width="460" height="68" rx="6" class="svg-box-edge" />
-        <text x="440" y="38" text-anchor="middle" class="svg-title">SwarmSignaling Durable Object (SQLite · 120s TTL)</text>
-        <text x="440" y="57" text-anchor="middle" class="svg-sub">POST /api/room/:id/signal · GET/DELETE /signals · 0 task payloads stored</text>
-        <text x="440" y="73" text-anchor="middle" class="svg-meta" id="svg-do-status">Signaling Plane: Ephemeral Relay Only</text>
+      <section class="arch-worker-bar arch-do-plane" aria-label="SwarmSignaling Durable Object">
+        <div class="arch-worker-head">
+          <h3 class="arch-worker-title">SwarmSignaling Durable Object <code class="arch-inline-file">src/worker.ts</code></h3>
+          <span class="arch-worker-badge" id="arch-do-status">Signaling Plane: Ephemeral Relay Only</span>
+        </div>
+        <p class="arch-worker-desc">
+          SQLite table <code>signals</code> with 120s alarm TTL and HTTP <code>422</code> key allowlist (<code>signaling-guard.js</code>). Live <code>sqlite_master</code> + <code>COUNT(*)</code> introspection verifies zero task tables or rows on the server.
+        </p>
+        <div class="arch-chip-row" aria-label="Signaling endpoints">
+          <span class="arch-chip">POST /api/room/:id/signal</span>
+          <span class="arch-chip">GET / DELETE /signals</span>
+          <span class="arch-chip">GET /status (sqlite_master)</span>
+          <span class="arch-chip">SDP Offer/Answer + ICE only</span>
+        </div>
+      </section>
 
-        <path d="M 190 132 L 260 84" class="svg-signal-line" />
-        <path d="M 690 132 L 620 84" class="svg-signal-line" />
-        <text x="195" y="103" text-anchor="middle" class="svg-edge-label">SDP Offer + ICE</text>
-        <text x="685" y="103" text-anchor="middle" class="svg-edge-label">SDP Answer + ICE</text>
+      <div class="arch-vertical-connector" aria-hidden="true">
+        <span class="arch-edge-label">SDP Offer / Answer + ICE (setup only)</span>
+        <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+          <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
 
-        <rect x="24" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
-        <text x="169" y="158" text-anchor="middle" class="svg-title">Peer A (Host Workbench)</text>
-        <text x="169" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
-        <text x="169" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
-        <text x="169" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-a)</text>
+      <div class="arch-origin-zone">
+        <div class="arch-zone-label">Browser Peers · Direct P2P Data Plane (Server Off-Path)</div>
+        <div class="arch-flow">
+          <section class="arch-node arch-node-peer" aria-label="Peer A host workbench">
+            <span class="arch-node-tag">Impolite Initiator</span>
+            <h3 class="arch-node-title">Peer A (Host Workbench)</h3>
+            <code class="arch-code-pill">RTCPeerConnection + crdt-log.js</code>
+            <ul class="arch-bullets">
+              <li><code>navigator.locks("swarm-leader-&lt;room&gt;")</code></li>
+              <li><code>IndexedDB</code>: <code>swarm_crdt_db</code> (<code>peer-a</code>)</li>
+              <li><code>pc.getStats()</code> ICE candidate telemetry</li>
+            </ul>
+          </section>
 
-        <rect x="566" y="132" width="290" height="102" rx="6" class="svg-box-peer" />
-        <text x="711" y="158" text-anchor="middle" class="svg-title">Peer B (Iframe or Tab 2)</text>
-        <text x="711" y="179" text-anchor="middle" class="svg-sub">RTCPeerConnection + crdt-log.js</text>
-        <text x="711" y="198" text-anchor="middle" class="svg-sub">navigator.locks("swarm-leader-…")</text>
-        <text x="711" y="217" text-anchor="middle" class="svg-meta">IndexedDB: swarm_crdt_db (peer-b)</text>
+          <div class="arch-connector is-disconnected" id="arch-p2p-link" aria-live="polite">
+            <span class="arch-edge-label arch-edge-p2p">RTCDataChannel("agent-crdt")</span>
+            <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+              <path d="M12 4v16m0-16-4 4m4-4 4 4m-4 12-4-4m4 4 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="arch-p2p-state" id="arch-p2p-state">Awaiting Handshake</span>
+          </div>
 
-        <path d="M 320 183 L 560 183" class="svg-p2p-line" id="svg-p2p-link" />
-        <polygon points="326,178 314,183 326,188" class="svg-p2p-arrow" />
-        <polygon points="554,178 566,183 554,188" class="svg-p2p-arrow" />
-        <rect x="342" y="156" width="196" height="48" rx="4" class="svg-pill" />
-        <text x="440" y="176" text-anchor="middle" class="svg-p2p-title">RTCDataChannel("agent-crdt")</text>
-        <text x="440" y="194" text-anchor="middle" class="svg-p2p-sub" id="svg-p2p-state">Direct P2P · Server Off-Path</text>
-      </svg>
+          <section class="arch-node arch-node-peer" aria-label="Peer B paired instance">
+            <span class="arch-node-tag">Polite Responder</span>
+            <h3 class="arch-node-title">Peer B (Sandboxed Iframe or Tab 2)</h3>
+            <code class="arch-code-pill">RTCPeerConnection + crdt-log.js</code>
+            <ul class="arch-bullets">
+              <li><code>sandbox="allow-scripts allow-same-origin allow-forms"</code></li>
+              <li><code>IndexedDB</code>: <code>swarm_crdt_db</code> (<code>peer-b</code>)</li>
+              <li>Vector-clock <code>crdt:hello</code> / <code>crdt:delta</code> sync</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
       <figcaption>
-        Figure 1: Signaling flows vertically through the ephemeral Durable Object during WebRTC setup; once open, CRDT operations flow horizontally over <code>RTCDataChannel</code>.
+        Figure 1: Signaling flows vertically through the ephemeral Durable Object during WebRTC setup; once open, CRDT operations and vector-clock deltas flow directly over <code>RTCDataChannel</code> with the server off-path.
       </figcaption>
     </figure>
 
@@ -315,14 +361,15 @@
         <h2>Signaling Plane vs. Peer-to-Peer Data Plane</h2>
         <p class="blueprint-intro">
           Instead of routing every task write through a central WebSocket server, task mutations stay in a deterministic
-          LWW-Element-Set CRDT synced directly over <code>RTCDataChannel</code>, persisted locally in <code>IndexedDB</code>,
-          and coordinated with <code>navigator.locks</code>. The Cloudflare Durable Object stores only 120-second SDP/ICE rows.
+          LWW-Element-Set CRDT synced directly over <code>RTCDataChannel</code> via incremental ops and vector-clock deltas,
+          persisted locally in <code>IndexedDB</code>, and coordinated with <code>navigator.locks</code>. The Cloudflare Durable Object stores only 120-second SDP/ICE rows.
         </p>
         <div class="blueprint-files" aria-label="Implementation source files">
           <span class="blueprint-files-label">Source files:</span>
           <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/index.html" target="_blank" rel="noopener noreferrer">public/index.html</a>
           <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/crdt-log.js" target="_blank" rel="noopener noreferrer">public/lib/crdt-log.js</a>
           <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/signaling-guard.js" target="_blank" rel="noopener noreferrer">public/lib/signaling-guard.js</a>
+          <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/lib/ice-stats.js" target="_blank" rel="noopener noreferrer">public/lib/ice-stats.js</a>
           <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
           <a class="blueprint-file-link" href="https://github.com/PaulKinlan/webrtc-agent-swarm/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
         </div>
@@ -342,29 +389,31 @@ ws.onmessage = (event) =&gt; {
 };</code></pre>
         </div>
         <div class="blueprint-col">
-          <span class="blueprint-col-label blueprint-label-future">P2P CRDT + ephemeral signaling (this lab)</span>
+          <span class="blueprint-col-label blueprint-label-future">P2P CRDT + vector-clock delta sync (this lab)</span>
           <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// public/app.js + public/lib/crdt-log.js
-localState = appendOperation(localState, {
+setLocalState(appendOperation(localState, {
   id: opId,
   peerId: localPeerId,
   lamport: localState.clock + 1,
   op: "enqueue",
-  payload: { title, role },
-});
-await persistLocalState(); // Writes swarm_crdt_db in IndexedDB
+  payload: { taskId, title, role },
+}));
+await persistLocalState(); // Single cached SHA-256 digest written to IndexedDB
+const delta = computeDeltaOps(localState, remoteVectorClock);
 dataChannel.send(JSON.stringify({
-  kind: "crdt:sync",
+  kind: "crdt:delta",
   peerId: localPeerId,
-  state: localState,
-  digest: computeLogDigest(localState),
+  ops: delta.ops,
+  clock: localState.clock,
+  digest: currentLocalDigest,
 }));</code></pre>
         </div>
       </div>
 
       <details class="blueprint-details blueprint-setup" open>
-        <summary>Page Markup, Signaling 422 Guard &amp; Durable Object Wiring</summary>
+        <summary>Page Markup, Signaling 422 Guard &amp; Durable Object SQLite Introspection</summary>
         <p class="blueprint-setup-note">
-          Matches <code>public/index.html</code>, <code>public/lib/signaling-guard.js</code>, <code>public/app.js</code>, and <code>src/worker.ts</code>.
+          Matches <code>public/index.html</code>, <code>public/lib/signaling-guard.js</code>, <code>public/app.js</code>, and <code>src/signaling-core.ts</code>.
         </p>
         <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">&lt;!-- 1. Page HTML Setup (public/index.html) --&gt;
 &lt;form id="task-form" class="task-form"&gt;
@@ -382,40 +431,35 @@ const ALLOWED_TOP_KEYS = new Set(["fromPeer", "toPeer", "type", "sdp", "candidat
 const FORBIDDEN_DATA_KEYS = new Set(["tasks", "task", "taskId", "ops", "op", "crdt", "payload", "digest", "entries"]);
 // validateSignalEnvelope(rawBody) rejects any FORBIDDEN_DATA_KEYS match with HTTP 422.
 
-// 3. IndexedDB, Web Locks, RTCDataChannel &amp; Durable Object (public/app.js + src/worker.ts)
-const request = window.indexedDB.open("swarm_crdt_db", 1); // peer_logs &amp; task_entries stores
-navigator.locks.request(`swarm-leader-${currentRoomId}`, { ifAvailable: true }, async (lock) =&gt; {
-  if (!lock) return; // Another peer holds the exclusive room leader lock
-});
-const pc = new RTCPeerConnection(getIceConfiguration());
-const channel = pc.createDataChannel("agent-crdt", { ordered: true });
+// 3. Vector-Clock Delta Handshake &amp; Real SQLite Introspection
 channel.onopen = () =&gt; {
   stopSignalPolling(); // Server is off the task path once RTCDataChannel opens
   channel.send(JSON.stringify({
-    kind: "crdt:sync",
+    kind: "crdt:hello",
     peerId: localPeerId,
-    state: localState,
-    digest: computeLogDigest(localState),
+    vectorClock: computeVectorClock(localState),
+    digest: currentLocalDigest,
+    clock: localState.clock,
   }));
 };
-// src/worker.ts SwarmSignaling Durable Object:
-// SQLite table "signals" keeps SDP/ICE rows for 120_000 ms (alarm cleanup, serverTaskStorage: 0).</code></pre>
+// src/signaling-core.ts SwarmSignalingStore.introspectStorage():
+// SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+// SELECT COUNT(*) AS count FROM signals</code></pre>
       </details>
 
       <details class="blueprint-details">
         <summary>Worker Boundary &amp; Commutative Merge Contract</summary>
-        <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// src/worker.ts — /api/room/:id/signal POST handler
+        <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// src/signaling-core.ts — /api/room/:id/signal POST handler
 const validated = validateSignalEnvelope(parsed.body);
 if (!validated.ok) {
-  return jsonResponse({ error: validated.error }, validated.status); // 422 on task/CRDT keys
+  return respondJson({ error: validated.error }, validated.status); // 422 on task/CRDT keys
 }
 const result = await stub.postSignal(roomId, validated.signal);
-return jsonResponse(result, 201);
+return respondJson(result, 201);
 
 // public/app.js — Commutative LWW-Element-Set merge on RTCDataChannel message
-localState = mergeCrdtStates(localState, incoming.state);
-await persistLocalState();
-const digest = computeLogDigest(localState); // FIPS 180-4 SHA-256 over canonical ops</code></pre>
+setLocalState(mergeCrdtStates(localState, { version: 1, clock: msg.clock, ops: msg.ops, tasks: {} }));
+await persistLocalState(); // currentLocalDigest computed once per transition</code></pre>
       </details>
 
       <div class="blueprint-shifts">
@@ -425,11 +469,11 @@ const digest = computeLogDigest(localState); // FIPS 180-4 SHA-256 over canonica
         </div>
         <div class="blueprint-shift-card">
           <span class="blueprint-shift-label">What is enforced explicitly</span>
-          <p>HTTP <code>422</code> signaling validation (<code>validateSignalEnvelope</code>), 120s SQLite signal TTLs, SHA-256 CRDT digests, and Web Locks leader leases.</p>
+          <p>HTTP <code>422</code> signaling validation (<code>validateSignalEnvelope</code>), 120s SQLite signal TTLs, live <code>sqlite_master</code> inspection, SHA-256 CRDT digests, and Web Locks leader leases.</p>
         </div>
         <div class="blueprint-shift-card">
           <span class="blueprint-shift-label">Platform limits tested</span>
-          <p>WebRTC still needs an out-of-band signaling relay for SDP/ICE discovery, symmetric NATs require TURN relays, and <code>IndexedDB</code> remains per-origin.</p>
+          <p>WebRTC still needs an out-of-band signaling relay for SDP/ICE discovery, symmetric NATs require TURN relays (visible via <code>pc.getStats()</code>), and <code>IndexedDB</code> remains per-origin.</p>
         </div>
       </div>
     </section>

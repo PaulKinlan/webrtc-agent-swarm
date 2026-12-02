@@ -430,6 +430,81 @@ export function computeLogDigest(state) {
 }
 
 /**
+ * Compute a per-peer vector clock summarizing the highest observed Lamport timestamp
+ * authored by each peer in the canonical CRDT log.
+ * @param {import("./crdt-log.d.ts").CrdtState | null | undefined} state
+ * @returns {Record<string, number>}
+ */
+export function computeVectorClock(state) {
+  /** @type {Record<string, number>} */
+  const raw = {};
+  const ops = state && Array.isArray(state.ops) ? state.ops : [];
+  for (const op of ops) {
+    if (!op || typeof op.peerId !== "string" || typeof op.lamport !== "number") continue;
+    const prev = raw[op.peerId] ?? 0;
+    if (op.lamport > prev) {
+      raw[op.peerId] = op.lamport;
+    }
+  }
+  /** @type {Record<string, number>} */
+  const sorted = {};
+  for (const peerId of Object.keys(raw).sort(compareStrings)) {
+    sorted[peerId] = raw[peerId];
+  }
+  return sorted;
+}
+
+/**
+ * Compute the minimal delta of operations that a remote peer is missing based on
+ * its advertised vector clock, plus serialized UTF-8 byte savings vs full-state sync.
+ * @param {import("./crdt-log.d.ts").CrdtState | null | undefined} localState
+ * @param {Record<string, number> | null | undefined} remoteVectorClock
+ * @returns {import("./crdt-log.d.ts").CrdtDeltaResult}
+ */
+export function computeDeltaOps(localState, remoteVectorClock) {
+  const ops = localState && Array.isArray(localState.ops) ? localState.ops : [];
+  const clockMap =
+    remoteVectorClock && typeof remoteVectorClock === "object" ? remoteVectorClock : {};
+
+  /** @type {import("./crdt-log.d.ts").CrdtOperation[]} */
+  const missingOps = [];
+  for (const op of ops) {
+    const knownLamport =
+      typeof clockMap[op.peerId] === "number" && Number.isFinite(clockMap[op.peerId])
+        ? clockMap[op.peerId]
+        : 0;
+    if (op.lamport > knownLamport) {
+      missingOps.push(op);
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const fullBytes = encoder.encode(
+    JSON.stringify({
+      version: 1,
+      clock: localState?.clock ?? 0,
+      ops,
+      tasks: localState?.tasks ?? {},
+    })
+  ).byteLength;
+  const deltaBytes = encoder.encode(
+    JSON.stringify({
+      clock: localState?.clock ?? 0,
+      ops: missingOps,
+    })
+  ).byteLength;
+
+  return {
+    ops: missingOps,
+    fullOpsCount: ops.length,
+    deltaOpsCount: missingOps.length,
+    fullBytes,
+    deltaBytes,
+    savedBytes: Math.max(0, fullBytes - deltaBytes),
+  };
+}
+
+/**
  * Validate a WebRTC signaling room slug.
  * @param {unknown} rawRoomId
  * @returns {{ ok: true, roomId: string } | { ok: false, error: string }}
