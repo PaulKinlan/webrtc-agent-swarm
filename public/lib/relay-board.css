@@ -1,0 +1,265 @@
+/* RelayDesk 3-lane board (shared by / and /app). Colors come from the host page's
+   custom properties, with fallbacks so the board renders on its own. */
+
+.relay-board {
+  container: relay-board / inline-size;
+  min-inline-size: 0;
+}
+
+.relay-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+}
+
+@container relay-board (min-width: 500px) {
+  .relay-lanes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.relay-lane {
+  min-inline-size: 0;
+  background: var(--surface-subtle, #faf8f4);
+  border: 1px solid var(--hairline-strong, #cfc8b8);
+  border-top-width: 3px;
+  border-radius: var(--radius, 6px);
+  padding: 0.55rem;
+}
+
+.relay-lane.lane-queued {
+  border-top-color: var(--ink-muted, #57534e);
+}
+
+.relay-lane.lane-claimed {
+  border-top-color: var(--accent, #1d4ed8);
+}
+
+.relay-lane.lane-done {
+  border-top-color: var(--ok, #166534);
+}
+
+.relay-lane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+}
+
+.relay-lane-title {
+  margin: 0;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink, #161614);
+  line-height: 1.25;
+}
+
+.relay-lane-count {
+  flex: none;
+  min-inline-size: 1.6rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong, #cfc8b8);
+  background: var(--surface, #ffffff);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--ink, #161614);
+  white-space: nowrap;
+}
+
+.relay-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.relay-empty {
+  margin: 0;
+  padding: 0.7rem 0.5rem;
+  border: 1px dashed var(--hairline-strong, #cfc8b8);
+  border-radius: 5px;
+  font-size: 0.8rem;
+  color: var(--ink-muted, #57534e);
+  text-align: center;
+}
+
+.relay-card {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--hairline-strong, #cfc8b8);
+  border-radius: 6px;
+  padding: 0.55rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-inline-size: 0;
+}
+
+.relay-card.is-flash {
+  animation: relay-flash 1.4s ease-out 1;
+}
+
+@keyframes relay-flash {
+  from {
+    box-shadow: 0 0 0 3px var(--accent-border, #bfdbfe);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .relay-card.is-flash {
+    animation: none;
+    outline: 2px solid var(--accent-border, #bfdbfe);
+  }
+}
+
+.relay-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.3rem 0.5rem;
+}
+
+.relay-card-title {
+  flex: 1 1 10ch;
+  min-inline-size: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink, #161614);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.relay-role {
+  flex: none;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong, #cfc8b8);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-muted, #57534e);
+  background: var(--surface-subtle, #faf8f4);
+}
+
+.relay-role.role-triage {
+  color: var(--danger, #991b1b);
+  border-color: var(--danger-border, #fca5a5);
+  background: var(--danger-tint, #fef2f2);
+}
+
+.relay-role.role-researcher {
+  color: var(--teal, #0f766e);
+  border-color: var(--teal, #0f766e);
+  background: var(--teal-tint, #f0fdfa);
+}
+
+.relay-role.role-executor {
+  color: var(--accent, #1d4ed8);
+  border-color: var(--accent-border, #bfdbfe);
+  background: var(--accent-tint, #eff6ff);
+}
+
+.relay-role.role-verifier {
+  color: var(--warn, #92400e);
+  border-color: var(--warn-border, #fcd34d);
+  background: var(--warn-tint, #fffbeb);
+}
+
+.relay-owner {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--ink-muted, #57534e);
+}
+
+.relay-owner.is-mine {
+  color: var(--accent, #1d4ed8);
+  font-weight: 600;
+}
+
+.relay-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0.3rem 0.45rem;
+  border-left: 2px solid var(--teal, #0f766e);
+  background: var(--surface-subtle, #faf8f4);
+  border-radius: 0 4px 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.relay-note {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--ink-body, #27272a);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.relay-note-author {
+  font-weight: 600;
+  color: var(--teal, #0f766e);
+}
+
+.relay-meta {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.68rem;
+  color: var(--ink-muted, #57534e);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.relay-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.relay-card-actions .btn {
+  padding: 0.22rem 0.5rem;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.relay-card-actions .btn-claim:not(:disabled) {
+  color: var(--accent, #1d4ed8);
+  border-color: var(--accent-border, #bfdbfe);
+}
+
+.relay-card-actions .btn-complete:not(:disabled) {
+  color: var(--ok, #166534);
+  border-color: var(--ok-border, #86efac);
+}
+
+.relay-card-actions .btn-remove:not(:disabled) {
+  color: var(--danger, #991b1b);
+  border-color: var(--danger-border, #fca5a5);
+}
+
+.relay-note-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.relay-note-form .relay-note-input {
+  flex: 1 1 12ch;
+  min-inline-size: 0;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.45rem;
+}

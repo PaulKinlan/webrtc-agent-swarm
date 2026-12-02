@@ -15,6 +15,7 @@
   "include": [
     "src/**/*.ts",
     "public/app.js",
+    "public/app/**/*.js",
     "public/lib/**/*.js",
     "public/lib/**/*.d.ts"
   ]

@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WebRTC Agent Swarm — Ephemeral Edge Signaling &amp; Local-First CRDT Sync</title>
+  <title>WebRTC Agent Swarm — 5-Step P2P Workflow &amp; RelayDesk Dispatch Board</title>
+  <meta name="description" content="Two browsers swap a brief WebRTC handshake through a Durable Object, then sync a 3-lane dispatch board (RelayDesk) directly over RTCDataChannel with an LWW CRDT, IndexedDB, and zero server-side task storage.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/lib/relay-board.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -32,8 +34,11 @@
   </header>
 
   <div class="embed-status-bar host-only" aria-label="Embedded lab status">
-    <span class="embed-status-title">WebRTC Agent Swarm · Ephemeral DO Signaling + P2P CRDT</span>
-    <a class="embed-open-link" id="embed-fullscreen-link" href="/" target="_blank" rel="noopener noreferrer">Open full screen &#8599;</a>
+    <span class="embed-status-title">WebRTC Agent Swarm · 5-step P2P flow + RelayDesk board</span>
+    <span class="embed-links">
+      <a class="embed-open-link" href="/app" target="_blank" rel="noopener noreferrer">Open RelayDesk app &#8599;</a>
+      <a class="embed-open-link" id="embed-fullscreen-link" href="/" target="_blank" rel="noopener noreferrer">Open full screen &#8599;</a>
+    </span>
   </div>
 
   <main class="page-shell">
@@ -41,15 +46,19 @@
       <p class="eyebrow">Peer-to-Peer Browser Sync · Ephemeral Signaling &amp; Local-First CRDTs</p>
       <h1>WebRTC Agent Swarm</h1>
       <p class="lead">
-        Sync a shared task list directly between two browser tabs or devices without storing application state on a central server.
-        A <a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener noreferrer">Cloudflare Durable Object</a>
-        only handles the brief <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Signaling_and_video_calling" target="_blank" rel="noopener noreferrer">WebRTC signaling handshake</a>
-        (and rejects task data with HTTP <code>422</code>), while peers exchange incremental
-        <a href="https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type#LWW-Element-Set" target="_blank" rel="noopener noreferrer">LWW-Element-Set CRDT</a>
-        deltas over <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel" target="_blank" rel="noopener noreferrer"><code>RTCDataChannel</code></a>,
-        coordinate a single active leader with the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API" target="_blank" rel="noopener noreferrer">Web Locks API</a>,
-        and save offline state in <a href="https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API" target="_blank" rel="noopener noreferrer"><code>IndexedDB</code></a>.
+        Two browsers share one dispatch board with no application server. A
+        <a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener noreferrer">Cloudflare Durable Object</a>
+        relays only the brief <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Signaling_and_video_calling" target="_blank" rel="noopener noreferrer">WebRTC signaling handshake</a>
+        (and rejects task data with HTTP <code>422</code>). After that, task cards travel browser-to-browser over
+        <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel" target="_blank" rel="noopener noreferrer"><code>RTCDataChannel</code></a>
+        as <a href="https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type#LWW-Element-Set" target="_blank" rel="noopener noreferrer">LWW-Element-Set CRDT</a>
+        ops, are saved in <a href="https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API" target="_blank" rel="noopener noreferrer"><code>IndexedDB</code></a>,
+        and merge automatically after either peer goes offline.
       </p>
+      <div class="hero-cta-row">
+        <a class="btn btn-primary hero-cta" href="/app">Open Real-World App: RelayDesk (/app) &#8599;</a>
+        <span class="hero-cta-note">A clean incident &amp; field dispatch board built on the same 5 steps, with no protocol panels.</span>
+      </div>
     </section>
 
     <section class="why-callout host-only" aria-label="Why this matters, what it opens up, and how the tests work">
@@ -57,68 +66,142 @@
         <div class="why-callout-item">
           <span class="why-label">Why This Matters</span>
           <p>
-            Coordinating work across open browser tabs or two collaborators usually sends every edit through a central
-            backend database even when both browsers are online together. Keeping the server strictly to the initial
-            WebRTC handshake removes application data from the signaling server and keeps local edits usable offline.
+            Shared task boards usually send every edit through a central database, even when both people are online at
+            the same time. Limiting the server to the WebRTC handshake keeps board data off the server and keeps each
+            peer usable offline.
           </p>
         </div>
         <div class="why-callout-item">
           <span class="why-label">What This Opens Up</span>
           <p>
-            Tab-to-tab and browser-to-browser peer sync for local agent task queues, collaborative notes, and offline
-            checklists without operating central state servers, while verifying directly whether your network allows
-            direct UDP peer connections or needs a TURN relay.
+            Incident war rooms, field dispatch, agent task queues, and offline checklists that sync tab-to-tab or
+            device-to-device without running a state server, plus a direct check of whether your network allows a direct
+            UDP path or needs a TURN relay.
           </p>
         </div>
         <div class="why-callout-item">
           <span class="why-label">How The Tests Work</span>
           <p>
-            Mount Peer B in the paired iframe to complete a live WebRTC handshake and inspect <code>pc.getStats()</code>
-            ICE paths, run an offline-partition conflict where Peer A deletes while Peer B claims the same task, then
-            probe Web Locks leader contention, HTTP <code>422</code> rejection, and live Durable Object SQLite tables.
+            The 4 guided demos below drive two real peers (Peer B runs in a sandboxed iframe with its own
+            <code>RTCPeerConnection</code> and <code>IndexedDB</code>). Each demo lights the matching step in the diagram
+            and checks that both peers end on the same SHA-256 digest.
           </p>
         </div>
       </div>
     </section>
 
     <nav class="lab-jump-bar host-only" aria-label="Quick section navigation">
-      <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; Live P2P Workbench</a>
+      <a class="jump-pill jump-pill-demo" href="#swarm-flow">&#9654; 5-Step Flow &amp; Live Workbench</a>
+      <a class="jump-pill jump-pill-app" href="/app">RelayDesk App (/app) &#8599;</a>
       <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
     </nav>
 
     <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
 
-    <section class="try-section host-only" aria-labelledby="try-heading">
+    <section id="swarm-flow" class="flow-section host-only" aria-labelledby="flow-heading">
+      <div class="flow-head">
+        <p class="flow-kicker">How it works · 5 steps</p>
+        <h2 id="flow-heading">One brief handshake, then the server steps out</h2>
+        <p class="flow-note">Each workbench action lights its step. Select a step to read live values from both peers.</p>
+      </div>
+      <ol class="flow-track" id="flow-track">
+        <li class="flow-step" data-step="handshake">
+          <button type="button" class="flow-step-btn" id="flow-step-handshake" data-step="handshake" aria-pressed="true" aria-describedby="flow-sum-handshake">
+            <span class="flow-num" aria-hidden="true">1</span>
+            <span class="flow-title">Brief Handshake</span>
+            <code class="flow-tech">SwarmSignaling DO · 120s TTL</code>
+            <span class="flow-summary" id="flow-sum-handshake">Peer A &amp; Peer B swap SDP/ICE once. Task writes get HTTP <code>422</code>; polling stops when P2P opens.</span>
+            <span class="flow-state" data-state-for="handshake">Waiting</span>
+          </button>
+          <svg class="flow-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+            <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </li>
+        <li class="flow-step" data-step="p2p">
+          <button type="button" class="flow-step-btn" id="flow-step-p2p" data-step="p2p" aria-pressed="false" aria-describedby="flow-sum-p2p">
+            <span class="flow-num" aria-hidden="true">2</span>
+            <span class="flow-title">Direct P2P Link</span>
+            <code class="flow-tech">RTCDataChannel</code>
+            <span class="flow-summary" id="flow-sum-p2p">Encrypted browser-to-browser channel opens (<code>host</code>/<code>srflx</code> via <code>pc.getStats()</code>). Zero central database.</span>
+            <span class="flow-state" data-state-for="p2p">Waiting</span>
+          </button>
+          <svg class="flow-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+            <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </li>
+        <li class="flow-step" data-step="enqueue">
+          <button type="button" class="flow-step-btn" id="flow-step-enqueue" data-step="enqueue" aria-pressed="false" aria-describedby="flow-sum-enqueue">
+            <span class="flow-num" aria-hidden="true">3</span>
+            <span class="flow-title">Enqueue Task</span>
+            <code class="flow-tech">enqueue · IndexedDB</code>
+            <span class="flow-summary" id="flow-sum-enqueue">Either peer posts a card: saved in local <code>IndexedDB</code> at <code>clock + 1</code>, sent as one small CRDT op over P2P.</span>
+            <span class="flow-state" data-state-for="enqueue">Waiting</span>
+          </button>
+          <svg class="flow-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+            <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </li>
+        <li class="flow-step" data-step="claim">
+          <button type="button" class="flow-step-btn" id="flow-step-claim" data-step="claim" aria-pressed="false" aria-describedby="flow-sum-claim">
+            <span class="flow-num" aria-hidden="true">4</span>
+            <span class="flow-title">Claim &amp; Complete</span>
+            <code class="flow-tech">claim → note → complete</code>
+            <span class="flow-summary" id="flow-sum-claim">Another peer claims the card (<em>Owned by Peer B</em>, so no duplicate work), adds a finding note, marks Done. Digests match.</span>
+            <span class="flow-state" data-state-for="claim">Waiting</span>
+          </button>
+          <svg class="flow-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+            <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </li>
+        <li class="flow-step" data-step="merge">
+          <button type="button" class="flow-step-btn" id="flow-step-merge" data-step="merge" aria-pressed="false" aria-describedby="flow-sum-merge">
+            <span class="flow-num" aria-hidden="true">5</span>
+            <span class="flow-title">Offline Split &amp; Merge</span>
+            <code class="flow-tech">LWW CRDT · vector clocks</code>
+            <span class="flow-summary" id="flow-sum-merge">Disconnect, Peer A deletes while Peer B claims offline, reconnect: delta sync merges by Lamport clock + peer ID tie-break.</span>
+            <span class="flow-state" data-state-for="merge">Waiting</span>
+          </button>
+        </li>
+      </ol>
+      <div class="flow-inspector" id="flow-inspector" aria-live="polite">
+        <div class="flow-inspector-head">
+          <span class="flow-inspector-kicker">Live inspector</span>
+          <h3 id="flow-inspector-title">Step 1 · Brief Handshake</h3>
+          <span id="flow-inspector-state" class="status-pill status-neutral">Waiting</span>
+        </div>
+        <p id="flow-inspector-summary" class="flow-inspector-summary">Peer A and Peer B swap SDP offer/answer and ICE candidates once through the Durable Object.</p>
+        <dl id="flow-inspector-readout" class="flow-readout"></dl>
+      </div>
+    </section>
+
+    <section class="demo-section host-only" aria-labelledby="demo-heading">
       <div class="section-head">
-        <h2 id="try-heading">3 Things To Try</h2>
-        <p class="section-note">Test direct peer setup, offline conflict merging, server-side 422 payload rejection, and single-leader locking.</p>
+        <h2 id="demo-heading">4 One-Click Guided Demos</h2>
+        <p class="section-note">Run them in order. Each one drives both peers and lights its steps above.</p>
       </div>
-      <div class="try-grid">
+      <div class="demo-grid">
         <article class="try-card">
-          <h3>1. Connect Peer A &amp; Peer B Direct</h3>
-          <p>
-            Loads Peer B in the paired frame, completes the WebRTC handshake through <code>SwarmSignaling</code>, stops
-            HTTP polling once <code>RTCDataChannel</code> opens, and reads active ICE pair stats from <code>pc.getStats()</code>.
-          </p>
-          <button type="button" id="btn-try-connect" class="btn btn-primary">1. Spawn Peer B &amp; Connect P2P</button>
+          <h3>Connect Peer A &amp; Peer B</h3>
+          <p>Mounts Peer B, exchanges SDP/ICE through <code>SwarmSignaling</code>, opens <code>RTCDataChannel</code>, stops polling, reads the ICE pair. Lights steps 1–2.</p>
+          <button type="button" id="btn-demo-connect" class="btn btn-primary">1. Connect Peer A &amp; Peer B (WebRTC)</button>
         </article>
         <article class="try-card">
-          <h3>2. Simulate Offline Conflict &amp; Merge</h3>
-          <p>
-            Creates a shared task, disconnects P2P, applies colliding offline edits at the same Lamport clock (Peer A
-            deletes, Peer B claims), then reconnects and verifies both peers reach the exact same SHA-256 digest via delta sync.
-          </p>
-          <button type="button" id="btn-try-concurrent" class="btn btn-secondary">2. Run Offline LWW Conflict</button>
+          <h3>Enqueue → Claim → Complete</h3>
+          <p>Dispatch Desk enqueues a card; Field Agent claims it, adds a finding note, and completes it over P2P. Watch it cross all 3 lanes. Lights steps 3–4.</p>
+          <button type="button" id="btn-demo-lifecycle" class="btn btn-secondary">2. Run Enqueue → Claim → Complete</button>
         </article>
         <article class="try-card">
-          <h3>3. Test Locks, 422 Block &amp; Local DB</h3>
-          <p>
-            Claims the browser leader lock via <code>navigator.locks</code>, tests contention from Peer B, fires a blocked
-            task write at the signaling server (HTTP <code>422</code>), and inspects local <code>IndexedDB</code> storage.
-          </p>
-          <button type="button" id="btn-try-lock" class="btn btn-secondary">3. Probe Locks, 422 &amp; DB</button>
+          <h3>Offline Split &amp; LWW Merge</h3>
+          <p>Disconnects P2P, Peer A deletes while Peer B claims the same card at the same Lamport clock, reconnects, and checks identical SHA-256 digests. Lights step 5.</p>
+          <button type="button" id="btn-demo-offline" class="btn btn-secondary">3. Simulate Offline Split &amp; LWW Merge</button>
+        </article>
+        <article class="try-card">
+          <h3>Zero Server Storage</h3>
+          <p>Acquires <code>navigator.locks</code>, fires a task write at the signaling endpoint (HTTP <code>422</code>), and reads <code>sqlite_master</code> on the Durable Object.</p>
+          <button type="button" id="btn-demo-proof" class="btn btn-secondary">4. Prove Zero Server Storage (422 + SQLite + Locks)</button>
         </article>
       </div>
+      <p id="demo-status" class="demo-status" aria-live="polite">Start with demo 1. Every result also appears in the Wire Inspector below.</p>
     </section>
 
     <section class="room-bar host-only" aria-label="Room and signaling configuration">
@@ -150,7 +233,7 @@
       </div>
       <div id="room-share-popover" popover="auto" class="popover-panel">
         <h3>Pair a Second Browser Tab</h3>
-        <p>Open this URL in another tab or window to join the same signaling room as <code>peer-b</code>:</p>
+        <p>Open this URL in another tab or window to join the same room as the Field Agent (<code>peer-b</code>). Unmount the paired iframe first so only one Peer B is online.</p>
         <div class="popover-url-row">
           <code id="share-room-url" class="mono-block"></code>
           <button type="button" id="btn-copy-room-url" class="btn btn-primary">Copy URL</button>
@@ -159,113 +242,121 @@
       </div>
     </section>
 
-    <section class="workbench-grid" aria-label="Peer workbenches">
+    <section class="workbench-grid" aria-label="RelayDesk peer workbenches">
       <article class="peer-card" id="local-peer-card">
         <header class="peer-header">
           <div>
-            <p class="peer-kicker" id="peer-kicker">LOCAL WORKBENCH</p>
-            <h2 id="peer-heading">Peer A · Impolite Initiator</h2>
+            <p class="peer-kicker" id="peer-kicker">RELAYDESK · LOCAL PEER</p>
+            <h2 id="peer-heading">Dispatch Desk (Peer A)</h2>
           </div>
           <span id="conn-status" class="status-pill status-neutral" aria-live="polite">IDLE</span>
         </header>
-
-        <dl class="telemetry-grid">
-          <div class="telemetry-item">
-            <dt>CRDT Digest (SHA-256)</dt>
-            <dd><code id="peer-digest" class="digest-code">—</code></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>Lamport Clock / Ops</dt>
-            <dd><code id="peer-clock">0</code> · <span id="peer-ops-count">0 ops</span></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>Web Locks API</dt>
-            <dd><span id="lock-badge" class="lock-badge">Unlocked</span></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>IndexedDB (swarm_crdt_db)</dt>
-            <dd><span id="idb-count">0 persisted</span></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>RTCDataChannel Frames</dt>
-            <dd><code id="dc-stats">0 tx / 0 rx</code></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>Remote Reported Digest</dt>
-            <dd><code id="remote-digest" class="digest-code">—</code></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>ICE Candidate Pair (getStats)</dt>
-            <dd><code id="ice-stats">No active ICE pair</code></dd>
-          </div>
-          <div class="telemetry-item">
-            <dt>Vector-Clock Delta Sync</dt>
-            <dd><code id="delta-stats">0 B saved</code></dd>
-          </div>
-        </dl>
+        <p class="board-sync-line" id="board-sync-note">Digest — · 0 ops · Lamport 0</p>
 
         <div class="peer-controls">
-          <button type="button" id="btn-connect" class="btn btn-primary">Connect P2P</button>
-          <button type="button" id="btn-disconnect" class="btn btn-secondary" disabled>Disconnect</button>
-          <button type="button" id="btn-acquire-lock" class="btn btn-secondary">Acquire Lock</button>
-          <button type="button" id="btn-release-lock" class="btn btn-secondary" disabled>Release Lock</button>
-          <button type="button" id="btn-sync-full" class="btn btn-secondary" disabled>Delta Sync</button>
-          <button type="button" id="btn-clear-idb" class="btn btn-danger-outline">Wipe Local DB</button>
+          <button type="button" id="btn-connect" class="btn btn-primary btn-compact">Connect P2P</button>
+          <button type="button" id="btn-disconnect" class="btn btn-secondary btn-compact" disabled>Disconnect</button>
+          <button type="button" id="btn-acquire-lock" class="btn btn-secondary btn-compact">Acquire Lock</button>
+          <button type="button" id="btn-release-lock" class="btn btn-secondary btn-compact" disabled>Release Lock</button>
+          <button type="button" id="btn-sync-full" class="btn btn-secondary btn-compact" disabled>Delta Sync</button>
+          <button type="button" id="btn-clear-idb" class="btn btn-danger-outline btn-compact">Wipe Local DB</button>
         </div>
 
-        <form id="task-form" class="task-form">
-          <div class="task-form-row">
-            <label for="task-title" class="sr-only">Task description</label>
-            <input id="task-title" type="text" required maxlength="120" placeholder="Add task op to local CRDT log…" autocomplete="off">
-            <label for="task-role" class="sr-only">Agent role</label>
+        <div class="relay-toolbar">
+          <button type="button" id="btn-load-scenario" class="btn btn-secondary">Load Outage War-Room Tasks</button>
+          <form id="task-form" class="task-form" aria-label="New dispatch task">
+            <label for="task-title" class="sr-only">Dispatch task title</label>
+            <input id="task-title" type="text" required maxlength="120" placeholder="Describe the dispatch task…" autocomplete="off">
+            <label for="task-role" class="sr-only">Role</label>
             <select id="task-role">
-              <option value="planner">planner</option>
+              <option value="triage">triage</option>
+              <option value="researcher">researcher</option>
               <option value="executor">executor</option>
               <option value="verifier">verifier</option>
-              <option value="researcher">researcher</option>
             </select>
-            <button type="submit" class="btn btn-primary">Enqueue Op</button>
-          </div>
-        </form>
-
-        <div class="task-list-header">
-          <h3>Replicated LWW-Element-Set Tasks</h3>
-          <span id="tombstone-summary" class="tombstone-note">0 tombstones</span>
+            <button type="submit" class="btn btn-primary">+ New Dispatch Task</button>
+          </form>
         </div>
+
         <p id="task-announcer" class="sr-only" aria-live="polite"></p>
-        <ul id="task-list" class="task-list">
-          <li class="task-empty">No active tasks in local CRDT log.</li>
-        </ul>
+        <div id="relay-board" class="relay-board" aria-label="Dispatch board: Queued, Claimed (In Progress), Done">
+          <p class="relay-empty">Loading board…</p>
+        </div>
+        <p class="relay-foot"><span id="tombstone-summary">0 deleted (tombstones)</span> · saved in this browser's <code>IndexedDB</code></p>
       </article>
 
       <aside class="peer-card paired-card host-only" id="paired-peer-card">
         <header class="peer-header">
           <div>
-            <p class="peer-kicker">SAME-PAGE P2P PAIRED FRAME</p>
-            <h2>Peer B · Paired Iframe Instance</h2>
+            <p class="peer-kicker">PAIRED IFRAME · SECOND PEER</p>
+            <h2>Field Agent (Peer B)</h2>
           </div>
           <div class="paired-actions">
-            <button type="button" id="btn-mount-peer-b" class="btn btn-secondary">Mount Peer B</button>
-            <button type="button" id="btn-unmount-peer-b" class="btn btn-danger-outline" disabled>Unmount</button>
+            <button type="button" id="btn-mount-peer-b" class="btn btn-secondary btn-compact">Mount Peer B</button>
+            <button type="button" id="btn-unmount-peer-b" class="btn btn-danger-outline btn-compact" disabled>Unmount</button>
           </div>
         </header>
         <p class="paired-note" id="paired-note">
-          Mounting Peer B loads <code>/?peer=b&amp;room=demo-room&amp;embed=1</code> inside an iframe with
-          <code>sandbox="allow-scripts allow-same-origin allow-forms"</code>, its own <code>RTCPeerConnection</code>,
-          and its own <code>swarm_crdt_db</code> partition. All task sync and partition drills run over WebRTC.
+          Peer B loads <code>/?peer=b&amp;embed=1</code> in a sandboxed iframe with its own <code>RTCPeerConnection</code> and
+          <code>IndexedDB</code> partition. Every card it shows arrived over WebRTC.
         </p>
         <div id="peer-b-container" class="iframe-wrap">
           <div class="iframe-placeholder" id="iframe-placeholder">
-            <p>Peer B iframe is not mounted.</p>
-            <p class="placeholder-sub">Click <strong>1. Spawn Peer B &amp; Connect P2P</strong> or <strong>Mount Peer B</strong> to instantiate a second peer.</p>
+            <p>Field Agent (Peer B) is not mounted.</p>
+            <p class="placeholder-sub">Click <strong>1. Connect Peer A &amp; Peer B (WebRTC)</strong> or <strong>Mount Peer B</strong> to start the second peer.</p>
           </div>
         </div>
       </aside>
     </section>
 
-    <section class="inspector-section host-only" aria-label="Wire and state inspectors">
-      <details class="wire-disclosure" id="wire-details-live" name="wire" open>
-        <summary>Live Wire Inspector — Ephemeral DO Signaling vs P2P RTCDataChannel Frames</summary>
+    <section class="diagnostics-section host-only" aria-labelledby="diagnostics-heading">
+      <div class="section-head">
+        <h2 id="diagnostics-heading">Protocol Diagnostics</h2>
+        <p class="section-note">Digests, ICE stats, storage, wire frames, architecture, and source. Collapsed by default.</p>
+      </div>
+
+      <details class="wire-disclosure" id="diag-telemetry">
+        <summary>CRDT Digest, Lamport Clock, Locks &amp; ICE Telemetry (this peer)</summary>
+        <div class="disclosure-body">
+          <dl class="telemetry-grid">
+            <div class="telemetry-item">
+              <dt>CRDT Digest (SHA-256)</dt>
+              <dd><code id="peer-digest" class="digest-code">—</code></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>Lamport Clock / Ops</dt>
+              <dd><code id="peer-clock">0</code> · <span id="peer-ops-count">0 ops</span></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>Web Locks API</dt>
+              <dd><span id="lock-badge" class="lock-badge">Unlocked</span></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>IndexedDB (swarm_crdt_db)</dt>
+              <dd><span id="idb-count">0 persisted</span></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>RTCDataChannel Frames</dt>
+              <dd><code id="dc-stats">0 tx / 0 rx</code></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>Remote Reported Digest</dt>
+              <dd><code id="remote-digest" class="digest-code">—</code></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>ICE Candidate Pair (getStats)</dt>
+              <dd><code id="ice-stats">No active ICE pair</code></dd>
+            </div>
+            <div class="telemetry-item">
+              <dt>Vector-Clock Delta Sync</dt>
+              <dd><code id="delta-stats">0 B saved</code></dd>
+            </div>
+          </dl>
+        </div>
+      </details>
+
+      <details class="wire-disclosure" id="wire-details-live" name="wire">
+        <summary>Live Wire Inspector — DO Signaling vs P2P RTCDataChannel Frames</summary>
         <div class="disclosure-body">
           <div class="inspector-toolbar">
             <span class="inspector-metrics" id="wire-metrics">DO HTTP Calls: 0 · RTCDataChannel Frames: 0 · Server Task Rows: 0</span>
@@ -283,7 +374,7 @@
       </details>
 
       <details class="wire-disclosure" id="wire-details-locks" name="wire">
-        <summary>Web Locks API, ICE Candidate Stats &amp; IndexedDB (swarm_crdt_db) Telemetry</summary>
+        <summary>Web Locks, ICE Candidate Stats &amp; IndexedDB (swarm_crdt_db) Inspector</summary>
         <div class="disclosure-body">
           <div class="inspector-toolbar">
             <span class="inspector-metrics">Live snapshot of <code>navigator.locks.query()</code>, <code>pc.getStats()</code>, and <code>swarm_crdt_db</code> records.</span>
@@ -292,9 +383,11 @@
           <pre tabindex="0" class="code-view"><code id="storage-locks-view" data-lang="json">Loading storage and lock telemetry…</code></pre>
         </div>
       </details>
-    </section>
 
-    <figure class="diagram-card host-only" aria-labelledby="arch-title">
+      <details class="wire-disclosure" id="diag-architecture">
+        <summary>Architecture: Signaling Plane vs Peer-to-Peer Data Plane</summary>
+        <div class="disclosure-body">
+    <figure class="diagram-card" aria-labelledby="arch-title">
       <div class="arch-head">
         <span class="arch-kicker">Architecture</span>
         <span id="arch-title" class="arch-heading">How ephemeral signaling hands off to direct peer-to-peer CRDT sync</span>
@@ -362,8 +455,13 @@
         The server only brokers WebRTC setup messages; once <code>RTCDataChannel</code> opens, task operations and conflict deltas travel directly between peers.
       </figcaption>
     </figure>
+        </div>
+      </details>
 
-    <section id="developer-code" class="dev-blueprint host-only" aria-label="How this lab is set up">
+      <details class="wire-disclosure blueprint-disclosure" id="developer-code">
+        <summary>How This Is Set Up — Source Files, 422 Guard &amp; Merge Contract</summary>
+        <div class="disclosure-body">
+    <section class="dev-blueprint" aria-label="How this lab is set up">
       <div class="blueprint-header">
         <span class="blueprint-eyebrow">How This Is Set Up</span>
         <h2>Signaling Plane vs. Peer-to-Peer Data Plane</h2>
@@ -426,10 +524,10 @@ dataChannel.send(JSON.stringify({
         <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">&lt;!-- 1. Page HTML Setup (public/index.html) --&gt;
 &lt;form id="task-form" class="task-form"&gt;
   &lt;input id="task-title" type="text" required maxlength="120" autocomplete="off"&gt;
-  &lt;select id="task-role"&gt;&lt;option value="planner"&gt;planner&lt;/option&gt;&lt;option value="executor"&gt;executor&lt;/option&gt;&lt;/select&gt;
-  &lt;button type="submit"&gt;Enqueue Op&lt;/button&gt;
+  &lt;select id="task-role"&gt;&lt;option value="triage"&gt;triage&lt;/option&gt;&lt;option value="verifier"&gt;verifier&lt;/option&gt;&lt;/select&gt;
+  &lt;button type="submit"&gt;+ New Dispatch Task&lt;/button&gt;
 &lt;/form&gt;
-&lt;ul id="task-list" class="task-list"&gt;&lt;/ul&gt;
+&lt;div id="relay-board" class="relay-board"&gt;&lt;/div&gt; &lt;!-- Queued | Claimed | Done --&gt;
 &lt;div id="peer-b-container" class="iframe-wrap"&gt;&lt;/div&gt;
 &lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
 
@@ -485,8 +583,10 @@ await persistLocalState(); // currentLocalDigest computed once per transition</c
         </div>
       </div>
     </section>
+        </div>
+      </details>
 
-    <details class="glossary-panel host-only" aria-label="Key terms and further reading">
+    <details class="glossary-panel" aria-label="Key terms and further reading">
       <summary>Key terms &amp; further reading</summary>
       <dl class="glossary-list">
         <dt><a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel" target="_blank" rel="noopener noreferrer">WebRTC <code>RTCDataChannel</code> &#8599;</a></dt>
@@ -503,11 +603,13 @@ await persistLocalState(); // currentLocalDigest computed once per transition</c
         <dd>Persistent client-side browser storage that retains each peer's CRDT operation log across reloads and offline partitions.</dd>
       </dl>
     </details>
+    </section>
   </main>
 
   <footer class="site-footer host-only">
     <p>
       WebRTC Agent Swarm · Cloudflare Workers + SQLite Durable Objects (<code>SwarmSignaling</code>) ·
+      <a href="/app">RelayDesk app (/app)</a> ·
       <a href="https://aifoc.us/agent-do-my-agent-loop/" target="_blank" rel="noopener noreferrer">agent-do: my agent loop</a> ·
       <a href="https://aifoc.us/super-apps/" target="_blank" rel="noopener noreferrer">Super Apps</a> ·
       <a href="https://github.com/PaulKinlan/webrtc-agent-swarm" target="_blank" rel="noopener noreferrer">Source on GitHub</a>

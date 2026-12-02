@@ -10,6 +10,27 @@ import {
 } from "./lib/crdt-log.js";
 import { summarizeIceStats } from "./lib/ice-stats.js";
 import { highlightElement } from "./lib/syntax-highlight.js";
+import {
+  FLOW_STEP_IDS,
+  buildStepReadout,
+  createFlowState,
+  flowActionForOp,
+  flowStepClasses,
+  flowStepStatusLabel,
+  getFlowStep,
+  reduceFlowState,
+} from "./lib/swarm-flow.js";
+import {
+  OUTAGE_SCENARIO,
+  cleanText,
+  groupTasksByLane,
+  laneCounts,
+  makeTaskId,
+  normalizeRole,
+  peerLabel,
+  relayOps,
+} from "./lib/relay-desk.js";
+import { renderRelayBoard } from "./lib/relay-board-view.js";
 
 const DB_NAME = "swarm_crdt_db";
 const DB_VERSION = 1;
@@ -94,6 +115,28 @@ let pendingPartitionReconnectTimer = null;
 /** @type {string[]} */
 const wireLines = [];
 
+/** @type {import("./lib/swarm-flow.d.ts").FlowState} */
+let flowState = createFlowState();
+/** @type {import("./lib/swarm-flow.d.ts").FlowStepId} */
+let selectedFlowStep = "handshake";
+let guardStatusText = "Not probed";
+let drillStatusText = "Not run";
+/** @type {string | null} */
+let openNoteTaskId = null;
+/** @type {Map<string, string>} */
+const noteDrafts = new Map();
+/** @type {Set<string>} */
+const flashTaskIds = new Set();
+/** @type {((taskId: string) => void) | null} */
+let pendingFieldRunResolver = null;
+let lifecycleDemoSeq = 0;
+let activeDemo = false;
+const LIFECYCLE_DEMO_TASKS = [
+  { title: "Roll back fra-03 config push", role: "executor", note: "Rollback done; 502 rate back under 0.1%" },
+  { title: "Check CDN purge on /checkout assets", role: "verifier", note: "Purge confirmed in 3 POPs, cache HIT restored" },
+  { title: "Page on-call DBA about replica lag", role: "triage", note: "Replica lag 4s, DBA acknowledged" },
+];
+
 /**
  * @template {HTMLElement} T
  * @param {string} id
@@ -109,9 +152,18 @@ const el = {
   roomForm: byId("room-form"),
   roomInput: /** @type {HTMLInputElement | null} */ (document.getElementById("room-input")),
   iceMode: /** @type {HTMLSelectElement | null} */ (document.getElementById("ice-mode")),
-  btnTryConnect: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-connect")),
-  btnTryConcurrent: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-concurrent")),
-  btnTryLock: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-try-lock")),
+  btnDemoConnect: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-demo-connect")),
+  btnDemoLifecycle: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-demo-lifecycle")),
+  btnDemoOffline: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-demo-offline")),
+  btnDemoProof: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-demo-proof")),
+  demoStatus: byId("demo-status"),
+  flowTrack: byId("flow-track"),
+  flowInspectorTitle: byId("flow-inspector-title"),
+  flowInspectorState: byId("flow-inspector-state"),
+  flowInspectorSummary: byId("flow-inspector-summary"),
+  flowInspectorReadout: byId("flow-inspector-readout"),
+  boardSyncNote: byId("board-sync-note"),
+  btnLoadScenario: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-load-scenario")),
   btnShareRoom: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-share-room")),
   shareRoomUrl: byId("share-room-url"),
   btnCopyRoomUrl: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-copy-room-url")),
@@ -144,7 +196,7 @@ const el = {
   taskForm: /** @type {HTMLFormElement | null} */ (document.getElementById("task-form")),
   taskTitle: /** @type {HTMLInputElement | null} */ (document.getElementById("task-title")),
   taskRole: /** @type {HTMLSelectElement | null} */ (document.getElementById("task-role")),
-  taskList: byId("task-list"),
+  relayBoard: byId("relay-board"),
   taskAnnouncer: byId("task-announcer"),
   tombstoneSummary: byId("tombstone-summary"),
   btnMountPeerB: /** @type {HTMLButtonElement | null} */ (document.getElementById("btn-mount-peer-b")),
@@ -710,9 +762,6 @@ function renderTelemetry() {
   if (el.idbCount) {
     el.idbCount.textContent = `${totalTaskEntries} records (${tombstones} tombstones)`;
   }
-  if (el.tombstoneSummary) {
-    el.tombstoneSummary.textContent = `${tombstones} tombstone${tombstones === 1 ? "" : "s"}`;
-  }
   if (el.remoteDigest) {
     el.remoteDigest.textContent = remoteReportedDigest ? shortHex(remoteReportedDigest) : "—";
     if (remoteReportedDigest) {
@@ -773,115 +822,176 @@ function renderTelemetry() {
     );
   }
   updateWireMetrics();
+  renderBoardSyncNote();
+  renderFlowInspector();
+}
+
+/**
+ * Emit the CRDT op for a RelayDesk card button.
+ * @param {"claim" | "note" | "complete" | "remove"} action
+ * @param {import("./lib/crdt-log.d.ts").CrdtTaskView} task
+ * @param {string} [noteText]
+ */
+function handleBoardAction(action, task, noteText) {
+  if (action === "claim") {
+    void emitLocalOperation(relayOps.claim(task.taskId, localPeerId));
+  } else if (action === "note") {
+    const text = cleanText(noteText);
+    if (!text) return;
+    openNoteTaskId = null;
+    void emitLocalOperation(relayOps.note(task.taskId, text));
+  } else if (action === "complete") {
+    void emitLocalOperation(relayOps.complete(task.taskId, task.assignee || localPeerId));
+  } else if (action === "remove") {
+    if (openNoteTaskId === task.taskId) openNoteTaskId = null;
+    void emitLocalOperation(relayOps.remove(task.taskId));
+  }
 }
 
 function renderTaskList() {
-  if (!el.taskList) return;
-  const active = listActiveTasks(localState);
-
-  if (active.length === 0) {
-    const empty = document.createElement("li");
-    empty.className = "task-empty";
-    empty.textContent = "No active tasks in local CRDT log. Enqueue an operation above.";
-    el.taskList.replaceChildren(empty);
-    if (el.taskAnnouncer) {
-      el.taskAnnouncer.textContent = "0 active tasks in local CRDT log.";
-    }
-    return;
+  if (!el.relayBoard) return;
+  const board = renderRelayBoard(el.relayBoard, localState, {
+    localPeerId,
+    onAction: handleBoardAction,
+    openNoteTaskId,
+    noteDrafts,
+    showMeta: true,
+    removeLabel: "Delete",
+    flashTaskIds,
+    onToggleNote: (taskId) => {
+      openNoteTaskId = taskId;
+      renderTaskList();
+    },
+  });
+  flashTaskIds.clear();
+  const counts = laneCounts(board);
+  if (el.tombstoneSummary) {
+    el.tombstoneSummary.textContent = `${counts.tombstones} deleted (tombstone${counts.tombstones === 1 ? "" : "s"})`;
   }
-
-  const fragment = document.createDocumentFragment();
-  for (const task of active) {
-    const li = document.createElement("li");
-    li.className = "task-item";
-
-    const top = document.createElement("div");
-    top.className = "task-top";
-
-    const title = document.createElement("span");
-    title.className = "task-title";
-    title.textContent = task.title;
-
-    const statusBadge = document.createElement("span");
-    const statusVariant =
-      task.status === "completed"
-        ? "ok"
-        : task.status === "claimed"
-        ? "signaling"
-        : "neutral";
-    statusBadge.className = `status-pill status-${statusVariant}`;
-    statusBadge.textContent = task.status;
-
-    top.appendChild(title);
-    top.appendChild(statusBadge);
-
-    const meta = document.createElement("div");
-    meta.className = "task-meta";
-    const metaParts = [
-      `id:${task.taskId}`,
-      `role:${task.role}`,
-      `@L${task.lamport}`,
-      `by:${task.updatedBy}`,
-    ];
-    if (task.assignee) {
-      metaParts.push(`assignee:${task.assignee}`);
-    }
-    for (const part of metaParts) {
-      const span = document.createElement("span");
-      span.textContent = part;
-      meta.appendChild(span);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "task-actions";
-
-    const claimBtn = document.createElement("button");
-    claimBtn.type = "button";
-    claimBtn.className = "btn btn-secondary btn-compact";
-    claimBtn.textContent = task.status === "claimed" ? "Re-claim" : "Claim";
-    claimBtn.addEventListener("click", () => {
-      void emitLocalOperation({
-        op: "claim",
-        payload: { taskId: task.taskId, assignee: localPeerId },
-      });
-    });
-
-    const completeBtn = document.createElement("button");
-    completeBtn.type = "button";
-    completeBtn.className = "btn btn-secondary btn-compact";
-    completeBtn.textContent = "Complete";
-    completeBtn.disabled = task.status === "completed";
-    completeBtn.addEventListener("click", () => {
-      void emitLocalOperation({
-        op: "complete",
-        payload: { taskId: task.taskId, assignee: task.assignee || localPeerId },
-      });
-    });
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn btn-danger-outline btn-compact";
-    removeBtn.textContent = "Remove";
-    removeBtn.addEventListener("click", () => {
-      void emitLocalOperation({
-        op: "remove",
-        payload: { taskId: task.taskId },
-      });
-    });
-
-    actions.appendChild(claimBtn);
-    actions.appendChild(completeBtn);
-    actions.appendChild(removeBtn);
-    li.appendChild(top);
-    li.appendChild(meta);
-    li.appendChild(actions);
-    fragment.appendChild(li);
-  }
-
-  el.taskList.replaceChildren(fragment);
   if (el.taskAnnouncer) {
-    el.taskAnnouncer.textContent = `${active.length} active task${active.length === 1 ? "" : "s"} in local CRDT log.`;
+    el.taskAnnouncer.textContent = `Board: ${counts.queued} queued, ${counts.claimed} claimed, ${counts.done} done.`;
   }
+}
+
+// ---------------- 5-Step Flow Diagram (#swarm-flow) ----------------
+
+/**
+ * @returns {Partial<import("./lib/swarm-flow.d.ts").FlowSnapshot>}
+ */
+function buildFlowSnapshot() {
+  const counts = laneCounts(groupTasksByLane(localState));
+  const dcOpen = Boolean(dataChannel && dataChannel.readyState === "open");
+  return {
+    signalingState: dcOpen ? "Stopped (P2P open)" : isSignalingActive ? "Polling DO for SDP/ICE" : "Idle",
+    doHttpCalls: doHttpCalls,
+    guardStatus: guardStatusText,
+    sqliteTables: lastSqliteTables,
+    serverTaskRows: lastServerTaskStorage,
+    channelState: dataChannel ? dataChannel.readyState : "closed",
+    icePair: lastIceTelemetry.summary,
+    txFrames: dcTxFrames,
+    rxFrames: dcRxFrames,
+    opsCount: localState.ops.length,
+    clock: localState.clock,
+    queuedCount: counts.queued,
+    claimedCount: counts.claimed,
+    doneCount: counts.done,
+    idbRecords: `${Object.keys(localState.tasks || {}).length} records`,
+    localDigest: shortHex(currentLocalDigest),
+    remoteDigest: remoteReportedDigest ? shortHex(remoteReportedDigest) : "—",
+    digestsMatch: Boolean(remoteReportedDigest && remoteReportedDigest === currentLocalDigest),
+    vectorClock: JSON.stringify(computeVectorClock(localState)),
+    deltaSummary:
+      deltaSyncCount > 0
+        ? `${deltaBytesSaved} B saved over ${deltaSyncCount} delta${deltaSyncCount === 1 ? "" : "s"}`
+        : "0 B saved",
+    tombstones: counts.tombstones,
+    drillStatus: drillStatusText,
+  };
+}
+
+function renderFlowInspector() {
+  const step = getFlowStep(selectedFlowStep);
+  if (!step) return;
+  const stepState = flowState.steps[step.id];
+  if (el.flowInspectorTitle) {
+    el.flowInspectorTitle.textContent = `Step ${step.number} · ${step.title}`;
+  }
+  if (el.flowInspectorState) {
+    const label = flowStepStatusLabel(stepState);
+    const variant = stepState.active ? "signaling" : stepState.status === "pass" ? "ok" : stepState.status === "warn" ? "warn" : "neutral";
+    setStatusPill(el.flowInspectorState, label, variant);
+  }
+  if (el.flowInspectorSummary) {
+    el.flowInspectorSummary.textContent = step.summary;
+  }
+  if (el.flowInspectorReadout) {
+    const fragment = document.createDocumentFragment();
+    for (const row of buildStepReadout(step.id, buildFlowSnapshot())) {
+      const item = document.createElement("div");
+      item.className = "flow-readout-item";
+      const dt = document.createElement("dt");
+      dt.textContent = row.label;
+      const dd = document.createElement("dd");
+      dd.textContent = row.value;
+      item.appendChild(dt);
+      item.appendChild(dd);
+      fragment.appendChild(item);
+    }
+    el.flowInspectorReadout.replaceChildren(fragment);
+  }
+}
+
+function renderFlow() {
+  if (!el.flowTrack) return;
+  for (const id of FLOW_STEP_IDS) {
+    const li = el.flowTrack.querySelector(`li.flow-step[data-step="${id}"]`);
+    const stepState = flowState.steps[id];
+    if (li) {
+      li.classList.remove("is-active", "is-pass", "is-warn");
+      li.classList.add(...flowStepClasses(stepState));
+      const label = li.querySelector(".flow-state");
+      if (label) label.textContent = flowStepStatusLabel(stepState);
+    }
+    const btn = el.flowTrack.querySelector(`button.flow-step-btn[data-step="${id}"]`);
+    if (btn) btn.setAttribute("aria-pressed", String(id === selectedFlowStep));
+  }
+  renderFlowInspector();
+}
+
+/**
+ * Highlight the diagram steps for one workbench action.
+ * @param {import("./lib/swarm-flow.d.ts").FlowAction} action
+ * @param {import("./lib/swarm-flow.d.ts").FlowPhase} phase
+ * @param {ReadonlyArray<import("./lib/swarm-flow.d.ts").FlowStepId>} [onlySteps]
+ */
+function flowMark(action, phase, onlySteps) {
+  if (isPeerEmbed || !el.flowTrack) return;
+  flowState = reduceFlowState(flowState, action, phase, onlySteps);
+  if (flowState.focusStep) {
+    selectedFlowStep = flowState.focusStep;
+  }
+  renderFlow();
+}
+
+/**
+ * @param {string} message
+ * @param {"neutral" | "pass" | "warn"} [tone]
+ */
+function setDemoStatus(message, tone = "neutral") {
+  if (!el.demoStatus) return;
+  el.demoStatus.textContent = message;
+  el.demoStatus.classList.toggle("is-pass", tone === "pass");
+  el.demoStatus.classList.toggle("is-warn", tone === "warn");
+}
+
+function renderBoardSyncNote() {
+  if (!el.boardSyncNote) return;
+  const dcOpen = Boolean(dataChannel && dataChannel.readyState === "open");
+  const match = Boolean(dcOpen && remoteReportedDigest && remoteReportedDigest === currentLocalDigest);
+  const linkText = dcOpen ? (match ? "In sync with peer ✓" : "Syncing over P2P…") : "Not connected";
+  el.boardSyncNote.textContent = `${linkText} · digest ${shortHex(currentLocalDigest)} · ${localState.ops.length} ops · Lamport ${localState.clock}`;
+  el.boardSyncNote.classList.toggle("is-match", match);
 }
 
 function updateConnectionVisuals() {
@@ -923,6 +1033,7 @@ function updateConnectionVisuals() {
       ? `Signaling Idle · ${lastServerTaskStorage} task rows`
       : "Signaling Plane: Ephemeral Relay Only";
   }
+  renderBoardSyncNote();
 }
 
 function renderAll() {
@@ -968,6 +1079,20 @@ function sendVectorClockHello() {
 }
 
 /**
+ * Light the diagram step for a CRDT op (local or remote) outside scripted demos.
+ * Ops that could not be sent yet (offline) stay "Running" until a peer receives them.
+ * @param {string} op
+ * @param {boolean} [delivered]
+ */
+function flowForOp(op, delivered = true) {
+  if (activeDemo) return;
+  const action = flowActionForOp(op);
+  if (!action) return;
+  const settles = action === "enqueue" || action === "complete";
+  flowMark(action, settles && delivered ? "pass" : "start");
+}
+
+/**
  * @param {{ op: string, payload: Record<string, unknown>, explicitLamport?: number }} input
  */
 async function emitLocalOperation({ op, payload, explicitLamport }) {
@@ -1007,6 +1132,7 @@ async function emitLocalOperation({ op, payload, explicitLamport }) {
     );
   }
 
+  flowForOp(op, Boolean(dataChannel && dataChannel.readyState === "open"));
   renderAll();
   await refreshStorageAndLocksView();
 }
@@ -1141,6 +1267,11 @@ async function handleIncomingDataChannelMessage(rawData) {
     };
     setLocalState(mergeCrdtStates(localState, deltaState));
     await persistLocalState();
+    for (const deltaOp of msg.ops) {
+      if (deltaOp && deltaOp.payload && typeof deltaOp.payload.taskId === "string") {
+        flashTaskIds.add(deltaOp.payload.taskId);
+      }
+    }
 
     remoteReportedDigest = typeof msg.digest === "string" ? msg.digest : currentLocalDigest;
     remoteReportedClock = typeof msg.clock === "number" ? msg.clock : localState.clock;
@@ -1173,6 +1304,8 @@ async function handleIncomingDataChannelMessage(rawData) {
 
   if (msg.kind === "crdt:op" && msg.op) {
     const beforeDigest = currentLocalDigest;
+    const remoteTaskId = msg.op.payload && typeof msg.op.payload.taskId === "string" ? msg.op.payload.taskId : null;
+    if (remoteTaskId) flashTaskIds.add(remoteTaskId);
     /** @type {import("./lib/crdt-log.d.ts").CrdtState} */
     const incomingState = {
       version: 1,
@@ -1201,6 +1334,7 @@ async function handleIncomingDataChannelMessage(rawData) {
       opsCount: localState.ops.length,
     });
 
+    if (typeof msg.op.op === "string") flowForOp(msg.op.op);
     renderAll();
     await refreshStorageAndLocksView();
     return;
@@ -1261,6 +1395,20 @@ async function handleIncomingDataChannelMessage(rawData) {
     if (pendingPartitionArmResolver) {
       const resolve = pendingPartitionArmResolver;
       pendingPartitionArmResolver = null;
+      resolve(msg.taskId);
+    }
+    return;
+  }
+
+  if (msg.kind === "demo:field-run" && typeof msg.taskId === "string") {
+    void runFieldAgentScript(msg.taskId, typeof msg.note === "string" ? msg.note : "Finding logged");
+    return;
+  }
+
+  if (msg.kind === "demo:field-done" && typeof msg.taskId === "string") {
+    if (pendingFieldRunResolver) {
+      const resolve = pendingFieldRunResolver;
+      pendingFieldRunResolver = null;
       resolve(msg.taskId);
     }
     return;
@@ -1382,6 +1530,7 @@ function attachDataChannel(channel, epoch) {
     updateConnectionVisuals();
     startIceStatsPolling(epoch);
     sendVectorClockHello();
+    flowMark("connect", "pass");
     renderTelemetry();
   };
 
@@ -1389,6 +1538,7 @@ function attachDataChannel(channel, epoch) {
     if (epoch !== connectionEpoch) return;
     logWire("RTCDataChannel", `Channel "${channel.label}" closed`);
     stopIceStatsPolling();
+    flowMark("disconnect", "warn");
     updateConnectionVisuals();
   };
 
@@ -1500,6 +1650,7 @@ async function pollSignalsOnce(epoch) {
 }
 
 function closePeerConnection() {
+  const wasOpen = Boolean(dataChannel && dataChannel.readyState === "open");
   connectionEpoch += 1;
   stopSignalPolling();
   stopIceStatsPolling();
@@ -1528,6 +1679,9 @@ function closePeerConnection() {
   if (el.iceStats) {
     el.iceStats.textContent = lastIceTelemetry.summary;
   }
+  if (wasOpen) {
+    flowMark("disconnect", "warn");
+  }
   updateConnectionVisuals();
 }
 
@@ -1545,6 +1699,7 @@ async function startPeerConnection({ resetSeq = false } = {}) {
   const pc = new RTCPeerConnection(iceConfig);
   peerConnection = pc;
   isSignalingActive = true;
+  flowMark("connect", "start");
   updateConnectionVisuals();
 
   pc.onicecandidate = async ({ candidate }) => {
@@ -1667,7 +1822,7 @@ function mountPeerBIframe({ autoConnectPeerB = true } = {}) {
   iframe.id = "peer-b-frame";
   iframe.className = "peer-b-frame";
   iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
-  iframe.title = `Peer B Embedded Workbench (${currentRoomId})`;
+  iframe.title = `Field Agent (Peer B) RelayDesk board (${currentRoomId})`;
   iframe.src = iframeUrl.toString();
 
   el.peerBContainer.replaceChildren(iframe);
@@ -1676,7 +1831,7 @@ function mountPeerBIframe({ autoConnectPeerB = true } = {}) {
     el.btnUnmountPeerB.disabled = false;
   }
   if (el.pairedNote) {
-    el.pairedNote.textContent = `Mounted /?peer=b&room=${currentRoomId}&embed=1 inside a sandboxed iframe (sandbox="allow-scripts allow-same-origin allow-forms"). All task ops, partition drills, and lock probes sync over WebRTC RTCDataChannel.`;
+    el.pairedNote.textContent = `Field Agent (Peer B) runs /?peer=b&room=${currentRoomId}&embed=1 in a sandboxed iframe (sandbox="allow-scripts allow-same-origin allow-forms"). Every card, note, and drill frame reaches it over RTCDataChannel.`;
   }
   logWire("Workbench", `Mounted Peer B iframe (${iframeUrl.pathname}${iframeUrl.search})`);
   return iframe;
@@ -1689,11 +1844,11 @@ function unmountPeerBIframe() {
   placeholder.id = "iframe-placeholder";
 
   const p1 = document.createElement("p");
-  p1.textContent = "Peer B iframe is not mounted.";
+  p1.textContent = "Field Agent (Peer B) is not mounted.";
   const p2 = document.createElement("p");
   p2.className = "placeholder-sub";
   p2.textContent =
-    "Click 1. Spawn Peer B & Connect P2P or Mount Peer B to instantiate a live second peer.";
+    "Click 1. Connect Peer A & Peer B (WebRTC) or Mount Peer B to start the second peer.";
 
   placeholder.appendChild(p1);
   placeholder.appendChild(p2);
@@ -1766,6 +1921,7 @@ async function clearRoomSignals() {
 async function probeSignalingGuard422() {
   doHttpCalls += 1;
   updateWireMetrics();
+  flowMark("guard-422", "start");
   try {
     const res = await fetch(`/api/room/${encodeURIComponent(currentRoomId)}/signal`, {
       method: "POST",
@@ -1786,6 +1942,8 @@ async function probeSignalingGuard422() {
       detail = res.statusText;
     }
     if (res.status === 422) {
+      guardStatusText = `HTTP 422 rejected task payload`;
+      flowMark("guard-422", "pass");
       if (el.guardVerifyBadge) {
         setStatusPill(el.guardVerifyBadge, "422 Guard: REJECTED task payload", "ok");
       }
@@ -1794,6 +1952,8 @@ async function probeSignalingGuard422() {
         `POST /api/room/${currentRoomId}/signal with "tasks" -> HTTP 422 REJECTED (${detail})`
       );
     } else {
+      guardStatusText = `Unexpected HTTP ${res.status}`;
+      flowMark("guard-422", "warn");
       if (el.guardVerifyBadge) {
         setStatusPill(el.guardVerifyBadge, `422 Guard: Unexpected HTTP ${res.status}`, "danger");
       }
@@ -1803,6 +1963,8 @@ async function probeSignalingGuard422() {
       );
     }
   } catch (err) {
+    guardStatusText = "Probe failed (network)";
+    flowMark("guard-422", "warn");
     logWire(
       "DO Guard 422",
       `Probe failed: ${err instanceof Error ? err.message : String(err)}`
@@ -1842,16 +2004,29 @@ async function verifyDurableObjectState() {
   return status;
 }
 
-// ---------------- 3 Experiment Orchestrators ----------------
+// ---------------- 4 Guided Demos ----------------
 
+/**
+ * @param {number} ms
+ */
+function sleep(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * Demo 1: mount Peer B, handshake through SwarmSignaling, open RTCDataChannel.
+ */
 async function runStep1SpawnAndConnect() {
   if (dataChannel && dataChannel.readyState === "open") {
-    logWire("Step 1", "Peer A and Peer B are already connected over RTCDataChannel.");
+    logWire("Demo 1", "Peer A and Peer B are already connected over RTCDataChannel.");
+    flowMark("connect", "pass");
     await collectIceStats();
+    renderFlowInspector();
     return true;
   }
 
-  logWire("Step 1", `Clearing stale signals and connecting Peer A <-> Peer B in room "${currentRoomId}"…`);
+  setDemoStatus("Demo 1: clearing stale signals, mounting Field Agent (Peer B), swapping SDP/ICE…");
+  logWire("Demo 1", `Clearing stale signals and connecting Peer A <-> Peer B in room "${currentRoomId}"…`);
   await clearRoomSignals();
   await startPeerConnection({ resetSeq: true });
   if (!getMountedIframe()) {
@@ -1860,160 +2035,350 @@ async function runStep1SpawnAndConnect() {
 
   const opened = await waitForDataChannelOpen(12000);
   if (opened) {
-    logWire("Step 1", "RTCDataChannel open! Server polling stopped — server is now off the data path.");
+    logWire("Demo 1", "RTCDataChannel open! Server polling stopped — server is now off the data path.");
     await collectIceStats();
     await verifyDurableObjectState();
+    setDemoStatus(
+      `✓ Demo 1: P2P open after ${doHttpCalls} DO calls; polling stopped. ICE: ${lastIceTelemetry.summary}`,
+      "pass"
+    );
   } else {
-    logWire("Step 1", "Timed out waiting for RTCDataChannel open; check ICE mode or inspect wire log.");
+    flowMark("connect", "warn");
+    logWire("Demo 1", "Timed out waiting for RTCDataChannel open; check ICE mode or inspect wire log.");
+    setDemoStatus("Demo 1 timed out waiting for RTCDataChannel. Try ICE mode \"Host / Loopback Only\" or check the Wire Inspector.", "warn");
   }
   return opened;
 }
 
 /**
- * Step 2: Real offline-partition same-taskId LWW conflict resolution.
- * Uses zero window.postMessage shortcuts: arms Peer B over RTCDataChannel,
- * genuinely closes both peer connections, mutates the exact same taskId at
- * identical Lamport clock on both offline peers, then reconnects and merges via delta sync.
+ * Peer B side of demo 2: claim, add a finding note, complete — each a real CRDT op
+ * sent back over RTCDataChannel.
+ * @param {string} taskId
+ * @param {string} note
+ */
+async function runFieldAgentScript(taskId, note) {
+  logWire("Demo 2", `Field Agent received dispatch run for ${taskId}; claiming…`);
+  await sleep(450);
+  await emitLocalOperation(relayOps.claim(taskId, localPeerId));
+  await sleep(750);
+  await emitLocalOperation(relayOps.note(taskId, cleanText(note) || "Finding logged"));
+  await sleep(750);
+  await emitLocalOperation(relayOps.complete(taskId, localPeerId));
+  sendDataChannelFrame({ kind: "demo:field-done", peerId: localPeerId, taskId });
+}
+
+/**
+ * Demo 2: Dispatch Desk enqueues; Field Agent claims, notes, completes.
+ */
+async function runLifecycleDemo() {
+  const ready = await runStep1SpawnAndConnect();
+  if (!ready) {
+    setDemoStatus("Demo 2 needs an open P2P link; demo 1 did not connect.", "warn");
+    return;
+  }
+  activeDemo = true;
+  try {
+    const preset = LIFECYCLE_DEMO_TASKS[lifecycleDemoSeq % LIFECYCLE_DEMO_TASKS.length];
+    lifecycleDemoSeq += 1;
+    const taskId = makeTaskId("dispatch");
+
+    setDemoStatus(`Demo 2: Dispatch Desk enqueues "${preset.title}" (IndexedDB, clock + 1)…`);
+    flowMark("enqueue", "start");
+    flashTaskIds.add(taskId);
+    await emitLocalOperation(relayOps.enqueue(taskId, preset.title, normalizeRole(preset.role)));
+    const synced = await waitForDigestMatch(4000);
+    flowMark("enqueue", synced ? "pass" : "warn");
+    if (!synced) {
+      setDemoStatus("Demo 2: Field Agent did not confirm the enqueue digest in 4s. Inspect the Wire Inspector.", "warn");
+      return;
+    }
+
+    setDemoStatus(`Demo 2: card synced to ${peerLabel("peer-b")}. It claims, adds a note, and completes…`);
+    flowMark("claim", "start");
+    const fieldDone = new Promise((resolve) => {
+      pendingFieldRunResolver = (ackedTaskId) => resolve(ackedTaskId === taskId);
+      window.setTimeout(() => {
+        if (pendingFieldRunResolver) {
+          pendingFieldRunResolver = null;
+          resolve(false);
+        }
+      }, 9000);
+    });
+    sendDataChannelFrame({ kind: "demo:field-run", peerId: localPeerId, taskId, note: preset.note });
+    const finished = await fieldDone;
+    const converged = await waitForDigestMatch(4000);
+    const task = localState.tasks[taskId];
+    const ok =
+      finished &&
+      converged &&
+      Boolean(task) &&
+      task.status === "completed" &&
+      task.assignee === "peer-b" &&
+      task.notes.length > 0;
+    flowMark("complete", ok ? "pass" : "warn");
+    if (ok) {
+      setDemoStatus(
+        `✓ Demo 2: "${preset.title}" went Queued → Claimed (Owned by Field Agent) → note → Done. Both peers: digest ${shortHex(currentLocalDigest)}.`,
+        "pass"
+      );
+      logWire("Demo 2", `Lifecycle complete for ${taskId}; digests match (${shortHex(currentLocalDigest)})`);
+    } else {
+      setDemoStatus("Demo 2 finished without a matching digest or completed card. Inspect the Wire Inspector.", "warn");
+    }
+  } finally {
+    activeDemo = false;
+    renderFlowInspector();
+  }
+}
+
+/**
+ * Demo 3: real offline-partition same-taskId LWW conflict resolution.
+ * Arms Peer B over RTCDataChannel (no postMessage shortcut), closes both peer
+ * connections, mutates the same taskId at the same Lamport clock on both offline
+ * peers, then reconnects and merges via vector-clock delta sync.
  */
 async function runStep2OfflinePartitionConflict() {
   const ready = await runStep1SpawnAndConnect();
-  if (!ready) return;
-
-  conflictDrillSeq += 1;
-  const sharedTaskId = `lww-task-${conflictDrillSeq}`;
-
-  if (el.conflictVerifyBadge) {
-    setStatusPill(el.conflictVerifyBadge, `LWW Drill: Seeding ${sharedTaskId}…`, "signaling");
-  }
-
-  await emitLocalOperation({
-    op: "enqueue",
-    payload: {
-      taskId: sharedTaskId,
-      title: `Verify signaling boundary (${sharedTaskId})`,
-      role: "verifier",
-    },
-  });
-
-  await waitForDigestMatch(3500);
-
-  const conflictLamport = Math.max(localState.clock, remoteReportedClock) + 1;
-  const armPromise = new Promise((resolve) => {
-    pendingPartitionArmResolver = (ackedTaskId) => resolve(ackedTaskId === sharedTaskId);
-    window.setTimeout(() => {
-      if (pendingPartitionArmResolver) {
-        pendingPartitionArmResolver = null;
-        resolve(false);
-      }
-    }, 2500);
-  });
-
-  sendDataChannelFrame({
-    kind: "drill:partition-arm",
-    peerId: localPeerId,
-    taskId: sharedTaskId,
-    conflictLamport,
-    reconnectDelayMs: 1300,
-  });
-
-  const armed = await armPromise;
-  if (!armed) {
-    if (el.conflictVerifyBadge) {
-      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Peer B did not ack arm", "warn");
-    }
-    logWire("Step 2", "Timed out waiting for Peer B partition arm ack over RTCDataChannel.");
+  if (!ready) {
+    setDemoStatus("Demo 3 needs an open P2P link; demo 1 did not connect.", "warn");
     return;
   }
+  activeDemo = true;
+  try {
+    conflictDrillSeq += 1;
+    const sharedTaskId = `lww-task-${conflictDrillSeq}`;
+    flowMark("offline-conflict", "start");
+    drillStatusText = `Seeding ${sharedTaskId}`;
+    setDemoStatus(`Demo 3: seeding "Rotate leaked staging API key" (${sharedTaskId}) on both peers…`);
 
-  // Brief delay so Peer B's ack frame finishes cleanly before tearing down the socket
-  await new Promise((r) => window.setTimeout(r, 80));
+    if (el.conflictVerifyBadge) {
+      setStatusPill(el.conflictVerifyBadge, `LWW Drill: Seeding ${sharedTaskId}…`, "signaling");
+    }
 
-  // True network partition: close local RTCPeerConnection & RTCDataChannel
-  closePeerConnection();
-  if (el.conflictVerifyBadge) {
-    setStatusPill(
-      el.conflictVerifyBadge,
-      `LWW Drill: PARTITIONED — mutating ${sharedTaskId} @L${conflictLamport}`,
-      "warn"
+    await emitLocalOperation(
+      relayOps.enqueue(sharedTaskId, `Rotate leaked staging API key (${sharedTaskId})`, "executor")
     );
-  }
-  logWire(
-    "Step 2",
-    `Network partitioned (P2P closed). Applying offline Peer A remove on ${sharedTaskId} @L${conflictLamport} while Peer B applies offline claim on ${sharedTaskId} @L${conflictLamport}…`
-  );
 
-  await emitLocalOperation({
-    op: "remove",
-    explicitLamport: conflictLamport,
-    payload: { taskId: sharedTaskId },
-  });
-  const offlineDigestA = currentLocalDigest;
-  logWire(
-    "Step 2",
-    `Offline Peer A state diverged: ${sharedTaskId} removed=true · digest=${shortHex(offlineDigestA)}`
-  );
+    await waitForDigestMatch(3500);
 
-  // Wait inside the offline window so both peers persist their conflicting ops independently
-  await new Promise((r) => window.setTimeout(r, 900));
+    const conflictLamport = Math.max(localState.clock, remoteReportedClock) + 1;
+    const armPromise = new Promise((resolve) => {
+      pendingPartitionArmResolver = (ackedTaskId) => resolve(ackedTaskId === sharedTaskId);
+      window.setTimeout(() => {
+        if (pendingPartitionArmResolver) {
+          pendingPartitionArmResolver = null;
+          resolve(false);
+        }
+      }, 2500);
+    });
 
-  logWire("Step 2", "Reconnecting Peer A via SwarmSignaling DO for vector-clock delta reconciliation…");
-  await clearRoomSignals();
-  await startPeerConnection({ resetSeq: true });
+    sendDataChannelFrame({
+      kind: "drill:partition-arm",
+      peerId: localPeerId,
+      taskId: sharedTaskId,
+      conflictLamport,
+      reconnectDelayMs: 1300,
+    });
 
-  const reconnected = await waitForDataChannelOpen(12000);
-  if (!reconnected) {
-    if (el.conflictVerifyBadge) {
-      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnect timed out", "danger");
+    const armed = await armPromise;
+    if (!armed) {
+      if (el.conflictVerifyBadge) {
+        setStatusPill(el.conflictVerifyBadge, "LWW Drill: Peer B did not ack arm", "warn");
+      }
+      drillStatusText = "Peer B did not ack arm";
+      flowMark("offline-conflict", "warn");
+      setDemoStatus("Demo 3: Field Agent did not acknowledge the partition arm frame.", "warn");
+      logWire("Demo 3", "Timed out waiting for Peer B partition arm ack over RTCDataChannel.");
+      return;
     }
-    return;
-  }
 
-  const converged = await waitForDigestMatch(5000);
-  const resolvedTask = localState.tasks[sharedTaskId];
-  const claimWon =
-    Boolean(resolvedTask) &&
-    resolvedTask.removed === false &&
-    resolvedTask.status === "claimed" &&
-    resolvedTask.assignee === "peer-b";
+    // Brief delay so Peer B's ack frame finishes cleanly before tearing down the socket
+    await sleep(80);
 
-  if (converged && claimWon) {
+    // True network partition: close local RTCPeerConnection & RTCDataChannel
+    closePeerConnection();
+    flowMark("offline-conflict", "warn");
+    drillStatusText = `Split: Peer A delete vs Peer B claim @L${conflictLamport}`;
+    setDemoStatus(`Demo 3: OFFLINE. Dispatch Desk deletes the card while Field Agent claims it, both @L${conflictLamport}…`, "warn");
     if (el.conflictVerifyBadge) {
       setStatusPill(
         el.conflictVerifyBadge,
-        `LWW Converged ✓ (${sharedTaskId}: peer-b claim > peer-a remove @L${conflictLamport})`,
-        "ok"
+        `LWW Drill: PARTITIONED — mutating ${sharedTaskId} @L${conflictLamport}`,
+        "warn"
       );
     }
     logWire(
-      "Step 2",
-      `Partition healed! Deterministic LWW tie-break @L${conflictLamport}: peer-b claim > peer-a remove on ${sharedTaskId} · converged digest=${shortHex(
-        currentLocalDigest
-      )}`
+      "Demo 3",
+      `Network partitioned (P2P closed). Applying offline Peer A remove on ${sharedTaskId} @L${conflictLamport} while Peer B applies offline claim on ${sharedTaskId} @L${conflictLamport}…`
     );
-  } else {
-    if (el.conflictVerifyBadge) {
-      setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnected (inspect log)", "warn");
+
+    await emitLocalOperation({
+      ...relayOps.remove(sharedTaskId),
+      explicitLamport: conflictLamport,
+    });
+    const offlineDigestA = currentLocalDigest;
+    logWire(
+      "Demo 3",
+      `Offline Peer A state diverged: ${sharedTaskId} removed=true · digest=${shortHex(offlineDigestA)}`
+    );
+
+    // Wait inside the offline window so both peers persist their conflicting ops independently
+    await sleep(900);
+
+    logWire("Demo 3", "Reconnecting Peer A via SwarmSignaling DO for vector-clock delta reconciliation…");
+    await clearRoomSignals();
+    await startPeerConnection({ resetSeq: true });
+
+    const reconnected = await waitForDataChannelOpen(12000);
+    if (!reconnected) {
+      if (el.conflictVerifyBadge) {
+        setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnect timed out", "danger");
+      }
+      drillStatusText = "Reconnect timed out";
+      flowMark("offline-conflict", "warn");
+      setDemoStatus("Demo 3: reconnect timed out. Check the Wire Inspector.", "warn");
+      return;
     }
+
+    const converged = await waitForDigestMatch(5000);
+    const resolvedTask = localState.tasks[sharedTaskId];
+    const claimWon =
+      Boolean(resolvedTask) &&
+      resolvedTask.removed === false &&
+      resolvedTask.status === "claimed" &&
+      resolvedTask.assignee === "peer-b";
+
+    if (converged && claimWon) {
+      drillStatusText = `Merged: peer-b claim > peer-a delete @L${conflictLamport}`;
+      flowMark("offline-conflict", "pass");
+      if (el.conflictVerifyBadge) {
+        setStatusPill(
+          el.conflictVerifyBadge,
+          `LWW Converged ✓ (${sharedTaskId}: peer-b claim > peer-a remove @L${conflictLamport})`,
+          "ok"
+        );
+      }
+      setDemoStatus(
+        `✓ Demo 3: same Lamport clock (${conflictLamport}), peer ID tie-break: Field Agent's claim beats Dispatch Desk's delete. Both peers: digest ${shortHex(currentLocalDigest)}.`,
+        "pass"
+      );
+      logWire(
+        "Demo 3",
+        `Partition healed! Deterministic LWW tie-break @L${conflictLamport}: peer-b claim > peer-a remove on ${sharedTaskId} · converged digest=${shortHex(
+          currentLocalDigest
+        )}`
+      );
+    } else {
+      drillStatusText = "Reconnected; inspect log";
+      flowMark("offline-conflict", "warn");
+      if (el.conflictVerifyBadge) {
+        setStatusPill(el.conflictVerifyBadge, "LWW Drill: Reconnected (inspect log)", "warn");
+      }
+      setDemoStatus("Demo 3 reconnected but digests did not match within 5s. Inspect the Wire Inspector.", "warn");
+    }
+    await verifyDurableObjectState();
+  } finally {
+    activeDemo = false;
+    renderFlowInspector();
   }
-  await verifyDurableObjectState();
 }
 
+/**
+ * Demo 4: Web Locks leader lease, 422 signaling guard, live sqlite_master check.
+ */
 async function runStep3LocksAndStorage() {
-  if (el.wireDetailsLocks) {
-    el.wireDetailsLocks.open = true;
-  }
-  await acquireCoordinatorLock();
+  setDemoStatus("Demo 4: acquiring navigator.locks, firing a task payload at the signaling endpoint, reading sqlite_master…");
+  const lockHeld = await acquireCoordinatorLock();
   if (dataChannel && dataChannel.readyState === "open") {
     sendDataChannelFrame({
       kind: "lock:probe",
       peerId: localPeerId,
       lockName: lockName(),
     });
-    logWire("Step 3", "Sent lock:probe over RTCDataChannel so Peer B tests ifAvailable:true contention");
+    logWire("Demo 4", "Sent lock:probe over RTCDataChannel so Peer B tests ifAvailable:true contention");
   }
   await probeSignalingGuard422();
-  await verifyDurableObjectState();
+  const status = await verifyDurableObjectState();
   await refreshStorageAndLocksView();
+  const tables = Array.isArray(status?.sqliteTables) ? status.sqliteTables.join(", ") : "unknown";
+  const zeroRows = lastServerTaskStorage === 0;
+  const guardOk = guardStatusText.startsWith("HTTP 422");
+  setDemoStatus(
+    `${zeroRows && guardOk ? "✓ " : ""}Demo 4: lock ${lockHeld ? "held by Peer A" : "contended"} · ${guardStatusText} · sqlite_master tables [${tables}] · ${lastServerTaskStorage} server task rows.`,
+    zeroRows && guardOk ? "pass" : "warn"
+  );
+  if (el.wireDetailsLocks) {
+    el.wireDetailsLocks.open = true;
+  }
+}
+
+/**
+ * Load the outage war-room preset as four real enqueue ops.
+ */
+async function loadOutageScenario() {
+  if (el.btnLoadScenario) el.btnLoadScenario.disabled = true;
+  try {
+    for (const card of OUTAGE_SCENARIO) {
+      const taskId = makeTaskId("outage");
+      flashTaskIds.add(taskId);
+      await emitLocalOperation(relayOps.enqueue(taskId, card.title, card.role));
+    }
+  } finally {
+    if (el.btnLoadScenario) el.btnLoadScenario.disabled = false;
+  }
+}
+
+/**
+ * Open any closed <details> that contains the URL fragment target.
+ */
+function revealHashTarget() {
+  const id = decodeURIComponent(window.location.hash.slice(1));
+  if (!id) return;
+  const target = document.getElementById(id);
+  if (!target) return;
+  let node = /** @type {HTMLElement | null} */ (target);
+  while (node) {
+    if (node instanceof HTMLDetailsElement) node.open = true;
+    node = node.parentElement;
+  }
+}
+
+// ---------------- Peer B iframe height bridge ----------------
+
+function setupPeerFrameHeightBridge() {
+  if (!isPeerEmbed || window.self === window.top) return;
+  let scheduled = false;
+  let last = 0;
+  const post = () => {
+    scheduled = false;
+    const height = Math.ceil(document.body ? document.body.scrollHeight : 0);
+    if (height <= 0 || Math.abs(height - last) < 2) return;
+    last = height;
+    window.parent.postMessage({ type: "swarm:peer-height", height }, window.location.origin);
+  };
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    window.requestAnimationFrame(post);
+  };
+  if (typeof ResizeObserver === "function" && document.body) {
+    new ResizeObserver(schedule).observe(document.body);
+  }
+  window.addEventListener("load", schedule);
+  schedule();
+}
+
+function listenForPeerFrameHeight() {
+  if (localPeerId !== "peer-a") return;
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin) return;
+    const iframe = getMountedIframe();
+    if (!iframe || event.source !== iframe.contentWindow) return;
+    const data = event.data;
+    if (!data || data.type !== "swarm:peer-height" || typeof data.height !== "number") return;
+    const clamped = Math.min(1800, Math.max(360, Math.round(data.height)));
+    iframe.style.height = `${clamped}px`;
+  });
 }
 
 // ---------------- Event Bindings ----------------
@@ -2140,15 +2505,13 @@ function bindEvents() {
   if (el.taskForm) {
     el.taskForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      const title = el.taskTitle ? el.taskTitle.value.trim() : "";
-      const role = el.taskRole ? el.taskRole.value : "planner";
+      const title = cleanText(el.taskTitle ? el.taskTitle.value : "");
+      const role = normalizeRole(el.taskRole ? el.taskRole.value : "triage");
       if (!title) return;
       if (el.taskTitle) el.taskTitle.value = "";
-      const taskId = `task-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
-      void emitLocalOperation({
-        op: "enqueue",
-        payload: { taskId, title, role },
-      });
+      const taskId = makeTaskId("task");
+      flashTaskIds.add(taskId);
+      void emitLocalOperation(relayOps.enqueue(taskId, title, role));
     });
   }
 
@@ -2164,23 +2527,44 @@ function bindEvents() {
     });
   }
 
-  if (el.btnTryConnect) {
-    el.btnTryConnect.addEventListener("click", () => {
-      void runStep1SpawnAndConnect();
+  /**
+   * Run a guided demo with all four demo buttons disabled until it finishes.
+   * @param {() => Promise<unknown>} runner
+   */
+  const runDemo = (runner) => {
+    const buttons = [el.btnDemoConnect, el.btnDemoLifecycle, el.btnDemoOffline, el.btnDemoProof];
+    for (const btn of buttons) if (btn) btn.disabled = true;
+    void runner()
+      .catch((err) => {
+        setDemoStatus(`Demo error: ${err instanceof Error ? err.message : String(err)}`, "warn");
+      })
+      .finally(() => {
+        for (const btn of buttons) if (btn) btn.disabled = false;
+      });
+  };
+
+  el.btnDemoConnect?.addEventListener("click", () => runDemo(runStep1SpawnAndConnect));
+  el.btnDemoLifecycle?.addEventListener("click", () => runDemo(runLifecycleDemo));
+  el.btnDemoOffline?.addEventListener("click", () => runDemo(runStep2OfflinePartitionConflict));
+  el.btnDemoProof?.addEventListener("click", () => runDemo(runStep3LocksAndStorage));
+
+  el.btnLoadScenario?.addEventListener("click", () => {
+    void loadOutageScenario();
+  });
+
+  if (el.flowTrack) {
+    el.flowTrack.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest("button.flow-step-btn") : null;
+      if (!(target instanceof HTMLButtonElement)) return;
+      const stepId = target.dataset.step;
+      const step = stepId ? getFlowStep(stepId) : null;
+      if (!step) return;
+      selectedFlowStep = step.id;
+      renderFlow();
     });
   }
 
-  if (el.btnTryConcurrent) {
-    el.btnTryConcurrent.addEventListener("click", () => {
-      void runStep2OfflinePartitionConflict();
-    });
-  }
-
-  if (el.btnTryLock) {
-    el.btnTryLock.addEventListener("click", () => {
-      void runStep3LocksAndStorage();
-    });
-  }
+  window.addEventListener("hashchange", revealHashTarget);
 
   if (el.btnClearWire) {
     el.btnClearWire.addEventListener("click", () => {
@@ -2220,19 +2604,22 @@ function highlightStaticCodeBlocks() {
 
 async function boot() {
   setupEmbedHeightBridge();
+  setupPeerFrameHeightBridge();
+  listenForPeerFrameHeight();
   highlightStaticCodeBlocks();
+  revealHashTarget();
   if (localPeerId === "peer-b") {
     if (el.peerKicker) {
-      el.peerKicker.textContent = isPeerEmbed ? "PAIRED EMBEDDED PEER" : "SECOND TAB WORKBENCH";
+      el.peerKicker.textContent = isPeerEmbed ? "RELAYDESK · PAIRED IFRAME PEER" : "RELAYDESK · SECOND TAB PEER";
     }
     if (el.peerHeading) {
-      el.peerHeading.textContent = "Peer B · Polite Responder";
+      el.peerHeading.textContent = peerLabel("peer-b");
     }
     if (!isPeerEmbed && el.peerBContainer) {
       const note = document.createElement("div");
       note.className = "iframe-placeholder";
       const p = document.createElement("p");
-      p.textContent = `Running as Peer B in standalone tab for room "${currentRoomId}". Keep Peer A open in Tab 1 and click Connect P2P.`;
+      p.textContent = `Running as Field Agent (Peer B) in a standalone tab for room "${currentRoomId}". Keep Dispatch Desk (Peer A) open in Tab 1 and click Connect P2P on both.`;
       note.appendChild(p);
       el.peerBContainer.replaceChildren(note);
       if (el.btnMountPeerB) el.btnMountPeerB.disabled = true;
@@ -2243,6 +2630,7 @@ async function boot() {
   bindEvents();
   await loadPersistedState();
   renderAll();
+  renderFlow();
   await refreshStorageAndLocksView();
   logWire(
     "Boot",

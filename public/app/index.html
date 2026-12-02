@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RelayDesk — Zero-Server Field &amp; Incident Dispatch Board</title>
+  <meta name="description" content="A shared Queued / Claimed / Done dispatch board that syncs directly between browsers over WebRTC RTCDataChannel. Works offline and merges automatically on reconnect.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app/relaydesk.css">
+  <link rel="stylesheet" href="/lib/relay-board.css">
+  <script type="module" src="/app/relaydesk.js"></script>
+</head>
+<body>
+  <header class="rd-header">
+    <div class="rd-header-inner">
+      <div class="rd-brand">
+        <span class="rd-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <circle cx="6" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
+            <circle cx="18" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
+            <path d="M9 12h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div>
+          <p class="rd-name">RelayDesk</p>
+          <p class="rd-tagline">Zero-Server Field &amp; Incident Dispatch Board</p>
+        </div>
+      </div>
+      <a class="rd-back" href="/">&#8592; Protocol Explainer &amp; 5-Step Diagram (/)</a>
+    </div>
+  </header>
+
+  <main class="rd-main">
+    <section class="rd-toolbar" aria-label="Connection">
+      <div class="rd-identity">
+        <span class="rd-you">You are</span>
+        <strong id="rd-role-name">Dispatch Desk</strong>
+        <span class="rd-room">Room <code id="rd-room-code">—</code></span>
+      </div>
+      <div class="rd-status" aria-live="polite">
+        <span id="rd-link-pill" class="rd-pill is-wait">Connecting…</span>
+        <span id="rd-sync-pill" class="rd-pill">Saved on this device</span>
+      </div>
+      <div class="rd-toolbar-actions">
+        <button type="button" id="rd-offline-toggle" class="rd-switch" role="switch" aria-checked="false">
+          <span class="rd-switch-track" aria-hidden="true"><span class="rd-switch-thumb"></span></span>
+          <span class="rd-switch-label">Wi-Fi Offline</span>
+        </button>
+        <a id="rd-open-tab" class="rd-btn rd-desk-only" href="/app?as=field" target="_blank" rel="noopener noreferrer">Open in Tab 2 &#8599;</a>
+        <button type="button" id="rd-copy-link" class="rd-btn rd-btn-quiet rd-desk-only">Copy Field Agent link</button>
+      </div>
+    </section>
+
+    <div id="rd-banner" class="rd-banner" role="status" aria-live="polite" hidden>
+      <div class="rd-banner-body">
+        <p id="rd-banner-text" class="rd-banner-text"></p>
+        <ul id="rd-banner-list" class="rd-banner-list"></ul>
+      </div>
+      <button type="button" id="rd-banner-close" class="rd-banner-close" aria-label="Dismiss message">&#215;</button>
+    </div>
+
+    <div class="rd-layout">
+      <section class="rd-board-panel" aria-labelledby="rd-board-heading">
+        <div class="rd-board-head">
+          <h1 id="rd-board-heading">Dispatch Board</h1>
+          <button type="button" id="rd-load-scenario" class="rd-btn rd-btn-accent">Load Outage War-Room Tasks</button>
+        </div>
+        <form id="rd-new-task" class="rd-new-task" aria-label="New dispatch task">
+          <label for="rd-task-title" class="rd-new-label">+ New Dispatch Task</label>
+          <div class="rd-new-row">
+            <input id="rd-task-title" type="text" required maxlength="120" autocomplete="off" placeholder="e.g. Restart stuck payment worker in us-east">
+            <label for="rd-task-role" class="sr-only">Role</label>
+            <select id="rd-task-role">
+              <option value="triage">triage</option>
+              <option value="researcher">researcher</option>
+              <option value="executor">executor</option>
+              <option value="verifier">verifier</option>
+            </select>
+            <button type="submit" class="rd-btn rd-btn-primary">Add task</button>
+          </div>
+        </form>
+        <p id="rd-announcer" class="sr-only" aria-live="polite"></p>
+        <div id="rd-board" class="relay-board" aria-label="Dispatch board: Queued, Claimed (In Progress), Done">
+          <p class="relay-empty">Loading board…</p>
+        </div>
+        <p id="rd-board-foot" class="rd-board-foot">Saved on this device.</p>
+      </section>
+
+      <aside class="rd-preview rd-desk-only" id="rd-preview" aria-labelledby="rd-preview-heading">
+        <div class="rd-preview-head">
+          <div>
+            <h2 id="rd-preview-heading">Field Agent · live preview</h2>
+            <p class="rd-preview-note">A second browser peer with its own storage. Changes reach it over WebRTC, not through a server.</p>
+          </div>
+          <button type="button" id="rd-preview-toggle" class="rd-btn rd-btn-quiet">Hide preview</button>
+        </div>
+        <div id="rd-preview-wrap" class="rd-preview-wrap"></div>
+      </aside>
+    </div>
+
+    <section class="rd-tips" aria-labelledby="rd-tips-heading">
+      <h2 id="rd-tips-heading">Try it in 30 seconds</h2>
+      <ol class="rd-tips-list">
+        <li><strong>Load Outage War-Room Tasks</strong> on the Dispatch Board.</li>
+        <li>In the Field Agent preview, <strong>Claim</strong> a card, add a <strong>+ Note</strong>, then <strong>Complete</strong> it. Watch both boards move together.</li>
+        <li>Turn on <strong>Wi-Fi Offline</strong>, change the same card on both sides, then turn it off. The boards merge on reconnect and report which edit was kept.</li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="rd-footer">
+    <p>
+      The server only relays a short WebRTC handshake and rejects task data with HTTP <code>422</code>. Board changes travel
+      browser-to-browser over <code>RTCDataChannel</code> and stay in this browser's <code>IndexedDB</code>.
+      <a href="/">See the 5-step protocol diagram</a> ·
+      <a href="https://github.com/PaulKinlan/webrtc-agent-swarm" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+    </p>
+  </footer>
+</body>
+</html>

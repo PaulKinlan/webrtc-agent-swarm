@@ -3,6 +3,7 @@ import type { ValidatedSignal } from "../public/lib/signaling-guard.js";
 import {
   SwarmSignalingStore,
   handleApiRequest,
+  resolveAppAssetPath,
   type ClearSignalsResult,
   type GetSignalsResult,
   type PostSignalResult,
@@ -113,7 +114,14 @@ export default {
         return await handleApiRequest(request, url, env.SWARM_SIGNALING, jsonResponse);
       }
 
-      const assetResponse = await env.ASSETS.fetch(request);
+      const appAssetPath = resolveAppAssetPath(url.pathname);
+      const assetRequest = appAssetPath
+        ? new Request(new URL(appAssetPath, url.origin).toString(), {
+            method: request.method,
+            headers: request.headers,
+          })
+        : request;
+      const assetResponse = await env.ASSETS.fetch(assetRequest);
       if (
         url.pathname === "/" &&
         url.searchParams.get("embed") === "1" &&

@@ -396,6 +396,18 @@ export async function parseBoundedJson(
   }
 }
 
+/**
+ * Map RelayDesk app URLs to the static asset that serves them, so `/app`,
+ * `/app/` and `/app/index.html` all return HTTP 200 (never a trailing-slash redirect).
+ * Returns null for every other path.
+ */
+export function resolveAppAssetPath(pathname: string): string | null {
+  if (pathname === "/app" || pathname === "/app/" || pathname === "/app/index.html") {
+    return "/app/";
+  }
+  return null;
+}
+
 export async function handleApiRequest(
   request: Request,
   url: URL,
